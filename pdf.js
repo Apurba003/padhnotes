@@ -17,7 +17,12 @@
   var DEV_CONS = {"क":"k","ख":"kh","ग":"g","घ":"gh","ङ":"ng","च":"ch","छ":"chh","ज":"j","झ":"jh","ञ":"ny",
     "ट":"t","ठ":"th","ड":"d","ढ":"dh","ण":"n","त":"t","थ":"th","द":"d","ध":"dh","न":"n",
     "प":"p","फ":"ph","ब":"b","भ":"bh","म":"m","य":"y","र":"r","ल":"l","व":"v",
-    "श":"sh","ष":"sh","स":"s","ह":"h","क़":"q","ख़":"kh","ग़":"g","ज़":"z","ड़":"r","ढ़":"rh","फ़":"f"};
+    "श":"sh","ष":"sh","स":"s","ह":"h","क़":"q","ख़":"kh","ग़":"g","ज़":"z","ड़":"r","ढ़":"rh","फ़":"f",
+    /* Nukta wale akshar aksar ek hi precomposed codepoint mein aate hain
+       (jaise U+095B), isliye unhe alag se map karo warna woh Devanagari
+       mein hi reh jaate hain: hai + U+095B = haiz, pa + U+095C + egaa = paregaa */
+    "\u0958":"q","\u0959":"kh","\u095A":"g","\u095B":"z","\u095C":"r","\u095D":"rh","\u095E":"f","\u095F":"y",
+    "\u0902":"n","\u0903":"h","\u0901":"n","\u0950":"om","\u093D":"'","\u090D":"e","\u090F":"e"};
   var DEV_DIGIT = {"०":"0","१":"1","२":"2","३":"3","४":"4","५":"5","६":"6","७":"7","८":"8","९":"9"};
   function transliterateDevanagari(s) {
     var chars = Array.from(String(s || ""));
@@ -25,10 +30,11 @@
     for (var i = 0; i < chars.length; i++) {
       var c = chars[i], next = chars[i + 1] || "";
       var pair = c + next;
-      if (DEV_CONS[pair]) { // nukta wale akshar
+      if (next === "\u093C" && DEV_CONS[pair]) { // nukta wale akshar (do codepoint)
         out += DEV_CONS[pair];
         var after = chars[i + 2] || "";
-        if (after !== "्" && !DEV_MATRA[after]) out += "a";
+        var pairWordEnd = !after || /[\s.,;:!?()\[\]"']/.test(after);
+        if (after !== "्" && !DEV_MATRA[after] && !pairWordEnd) out += "a";
         i++; continue;
       }
       if (DEV_CONS[c]) {
@@ -43,6 +49,9 @@
       if (DEV_DIGIT[c]) { out += DEV_DIGIT[c]; continue; }
       if (c === "्" || c === "़") continue;
       if (c === "।" || c === "॥") { out += ". "; continue; }
+      /* Koi bhi bacha hua Devanagari akshar kabhi bahar nahi jayega:
+         Apu Devanagari padh nahi sakta, isliye preview/PDF hamesha Roman. */
+      if (c >= "\u0900" && c <= "\u097F") continue;
       out += c;
     }
     return out;
@@ -421,7 +430,8 @@
       sec.points.forEach(function (point) { b.bullet(point); });
       b.y += 4;
       if (sec.revision && sec.revision.length) b.table(sec.revision);
-      if (i === 0) b.diagram(n);
+      /* Concept Map sirf Contents page par hai; Chapter 1 mein dobara
+         wahi diagram repeat nahi hoga. */
     });
 
     if (hasAppendix) {

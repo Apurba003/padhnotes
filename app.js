@@ -613,6 +613,8 @@ function toRoman(text) {
     [/\bchailenjes\b/gi,"challenges"],[/\bkesa\b/gi,"case"],
   ];
   for (const [re, rep] of fixes) x = x.replace(re, rep);
+  /* Safety: koi bhi bacha hua Devanagari akshar preview mein kabhi na dikhe */
+  x = x.replace(/[\u0900-\u097F]/g, "");
   return x.replace(/\s+/g, " ").trim();
 }
 function normWords(text) {
@@ -946,7 +948,14 @@ function formulaFragment(s) {
 }
 function makePracticeQuestions(sections, formulas, examples, sentences, title) {
   const qs = [], answers = []; let ratioQ = 0, percentQ = 0;
-  const pool = formulas.concat(examples).concat(sentences.filter((x) => /\d/.test(x)).slice(0, 40));
+  /* Math wale sawal sirf math lecture mein: English/GK lecture ke number
+     (rule no, price, time) se ratio/percent sawal banana galat hai. */
+  const titleText = String(title || "");
+  const isLanguage = /english|grammar|error detection|vocab|comprehension|para ?jumble|cloze|descriptive|essay/i.test(titleText);
+  const isMath = !isLanguage && /ratio|proportion|percent|quant|math|arithmetic|algebra|number system|profit|interest|speed|time and work|mixture|average|data interpretation|simplification|quadratic|geometry|mensuration/i.test(titleText);
+  const pool = isMath
+    ? formulas.concat(examples).concat(sentences.filter((x) => /\d/.test(x)).slice(0, 40))
+    : [];
   const used = new Set();
   for (const item of pool) {
     if (qs.length >= 7) break;
@@ -966,7 +975,7 @@ function makePracticeQuestions(sections, formulas, examples, sentences, title) {
     // Percent p% of N
     if (percentQ < 2 && (m = text.match(/\b(\d{1,3}(?:\.\d+)?)\s*%/)) && !used.has("p" + m[1])) {
       const p = parseFloat(m[1]);
-      if (p > 0 && p <= 100) {
+      if (p > 0 && p < 100) {
         used.add("p" + m[1]); percentQ++;
         const base = 800;
         qs.push("Find " + p + "% of " + base + ". Show the shortcut you use.");
@@ -995,17 +1004,25 @@ function makePracticeQuestions(sections, formulas, examples, sentences, title) {
       }
     }
   }
-  // Concept questions tied to actual headings + formulas (not generic)
-  for (const sec of sections) {
-    if (qs.length >= 10) break;
-    const point = sec.points.find((pt) => /\d|=|:/.test(pt)) || sec.points[0];
-    if (point) {
-      const nums = (point.match(/\b\d+(?:\.\d+)?\b/g) || []).slice(0, 3);
-      qs.push("Chapter \"" + sec.heading + "\"" + (nums.length ? " (numbers in lecture: " + nums.join(", ") + ")" : "") +
-        ": write the main rule from this chapter and solve one example using it.");
+  // Concept questions tied to actual headings (not generic, har chapter alag)
+  const templates = isLanguage ? [
+    (h) => "Chapter \"" + h + "\": write the main rule in your own words, then write one correct sentence using it.",
+    (h) => "Chapter \"" + h + "\": write one wrong sentence on this rule, correct it, and write why it was wrong.",
+    (h) => "Chapter \"" + h + "\": which mistake do students make most in this topic? Write the mistake and its correction.",
+    (h) => "Chapter \"" + h + "\": make two exam-style error-detection sentences from this chapter and mark the wrong part.",
+  ] : [
+    (h) => "Chapter \"" + h + "\": write the main rule or formula from this chapter and solve one example using it.",
+    (h) => "Chapter \"" + h + "\": explain this topic in 3 lines, then solve one question without seeing the notes.",
+    (h) => "Chapter \"" + h + "\": which step is most important in this topic, and what mistake should you avoid?",
+    (h) => "Chapter \"" + h + "\": write one question of your own from this chapter and solve it fully.",
+  ];
+  sections.forEach((sec, idx) => {
+    if (qs.length >= 9) return;
+    if (sec.points && sec.points.length) {
+      qs.push(templates[idx % templates.length](sec.heading));
       answers.push("See chapter: " + sec.heading);
     }
-  }
+  });
   if (qs.length < 4) {
     qs.push("Write the main formula or rule of " + title + " and solve one example with it.");
     answers.push("See Formulas section");
@@ -1245,7 +1262,7 @@ function renderNotesHtml(n) {
         '<tr><td>' + (j + 1) + '</td><td>' + esc(capText(item, 110)) + '</td><td>☐</td></tr>').join("");
       body += '<h3>Quick Revision Table</h3><table class="key-table"><thead><tr><th>#</th><th>Formula / Rule to remember</th><th>Done</th></tr></thead><tbody>' + rows + '</tbody></table>';
     }
-    if (i === 0) body += conceptDiagram(n);
+    /* Concept Map sirf Contents page par; Chapter 1 mein repeat nahi */
     h += handbookPage(n, page++, total, body, "chapter-page");
   });
 
@@ -1331,8 +1348,18 @@ function showNotes(n) {
       : revisionForSection(points, points);
     return { heading: toRoman(sec.heading || "Key Points"), points, revision };
   }).filter((sec) => sec.points.length);
-  for (const k of ["formulas", "examples", "summary", "questions"]) {
+  for (const k of ["formulas", "examples", "summary"]) {
     if (Array.isArray(n[k])) n[k] = dedupeSimilar(n[k].map((x) => capText(x, 300)).filter(Boolean), 0.8);
+  }
+  /* Questions par similarity-dedupe NAHI: chapter sawal milte-julte hote hain,
+     dedupe se sawal kam ho jaate the lekin Answer key purani ginti par reh
+     jaati thi (4 sawal, 7 answer). Sirf exact duplicate hatao, jodi salamat. */
+  if (Array.isArray(n.questions)) {
+    const seenQ = new Set();
+    n.questions = n.questions.map((x) => capText(x, 600)).filter((x) => {
+      if (!x || seenQ.has(x.toLowerCase())) return false;
+      seenQ.add(x.toLowerCase()); return true;
+    }).slice(0, 10);
   }
   n.html = n.sections && n.sections.length ? renderNotesHtml(n) : n.html;
   n.markdown = n.sections && n.sections.length ? renderNotesMarkdown(n) : n.markdown;
