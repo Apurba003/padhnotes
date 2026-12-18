@@ -7,6 +7,8 @@ Unlimited generation, no login.
 1. Paste the YouTube link.
 2. Tap **Generate Notes**.
 3. Wait for the progress steps, then tap **PDF download**.
+   On iPhone, if the download does not start, tap **Open PDF**, then
+   Share → Save to Files.
 
 That is all. Generate always gives notes — it never blocks:
 - Full captions found → full handbook notes.
@@ -26,6 +28,9 @@ want fuller notes from your own text.
   outline notes when captions are unavailable
 - Handbook PDF: cover, contents, chapters, tables, formulas, diagrams,
   practice questions, page numbers, Apurba Laskar watermark
+- PDF is generated as real text directly from the notes data (`pdf.js` + jsPDF),
+  never as a page screenshot, so it does not come out blank on iPhone.
+  Hindi (Devanagari) caption text is written in Roman script in the PDF.
 - Board-style or clean style, saved history in the browser, sample demo
 
 ## Honest limit
@@ -35,5 +40,5 @@ labelled). For fuller notes on such a video, paste the transcript in Advanced
 options and generate again. Notes generation itself is client-side and unlimited.
 
 ## Deploy (GitHub Pages)
-Upload `index.html`, `styles.css`, `app.js`, `README.md` to the repo root,
+Upload `index.html`, `styles.css`, `app.js`, `pdf.js`, `README.md` to the repo root,
 then Settings → Pages → Deploy from branch → `main` / `(root)`.

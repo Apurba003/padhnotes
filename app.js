@@ -9,7 +9,8 @@ const els = {
   notesTitle: $("notesTitle"), transcript: $("transcript"), sampleBtn: $("sampleBtn"),
   fileInput: $("fileInput"), clearBtn: $("clearBtn"), textStats: $("textStats"),
   subject: $("subject"), detail: $("detail"), generateBtn: $("generateBtn"), genStatus: $("genStatus"),
-  notesSheet: $("notesSheet"), pdfBtn: $("pdfBtn"), printBtn: $("printBtn"),
+  notesSheet: $("notesSheet"), pdfBtn: $("pdfBtn"), openPdfBtn: $("openPdfBtn"), printBtn: $("printBtn"),
+  quickPdfBar: $("quickPdfBar"), quickPdfBtn: $("quickPdfBtn"), quickOpenPdfBtn: $("quickOpenPdfBtn"),
   copyBtn: $("copyBtn"), mdBtn: $("mdBtn"), pdfStatus: $("pdfStatus"),
   historyList: $("historyList"), clearHistoryBtn: $("clearHistoryBtn"),
 };
@@ -614,7 +615,11 @@ function generateNotes() {
   let notice = "", sourceKind = "captions";
 
   if (sentences.length) {
-    const perSection = detail === "short" ? 14 : detail === "detailed" ? 7 : 10;
+    // Lambe lecture par hazaaron pages na banein (iPhone preview blank/crash hota tha):
+    // sections cap rakho, chunk bada karke best points chuno.
+    const maxSections = detail === "short" ? 10 : detail === "detailed" ? 24 : 16;
+    const basePerSection = detail === "short" ? 14 : detail === "detailed" ? 7 : 10;
+    const perSection = Math.max(basePerSection, Math.ceil(sentences.length / maxSections));
     const pointsPerSection = detail === "short" ? 4 : detail === "detailed" ? 9 : 6;
     const freq = wordFreq(sentences);
     for (let i = 0; i < sentences.length; i += perSection) {
@@ -815,10 +820,27 @@ function renderNotesMarkdown(n) {
   return m;
 }
 function showNotes(n) {
+  // Purani history mein html/sections aadhe ho sakte hain: pehle data poora karo,
+  // taaki preview blank na dikhe aur PDF hamesha bane.
+  if (window.PadhPdf && (!n.sections || !n.sections.length)) {
+    const full = window.PadhPdf.ensureNotesData(n);
+    n.sections = full.sections;
+    if (!n.formulas) n.formulas = full.formulas;
+    if (!n.examples) n.examples = full.examples;
+    if (!n.summary) n.summary = full.summary;
+    if (!n.questions || !n.questions.length) n.questions = full.questions;
+    if (!n.include) n.include = full.include;
+  }
+  if (!n.html && n.sections && n.sections.length) n.html = renderNotesHtml(n);
+  if (!n.markdown && n.sections && n.sections.length) n.markdown = renderNotesMarkdown(n);
   els.notesSheet.className = "sheet " + (n.style === "board" ? "sheet-board" : "sheet-clean");
-  els.notesSheet.innerHTML = n.html;
+  els.notesSheet.innerHTML = n.html || '<div class="empty-state"><p>Notes ready.</p><p class="muted">Tap PDF download below.</p></div>';
   els.pdfBtn.disabled = els.printBtn.disabled = els.copyBtn.disabled = els.mdBtn.disabled = false;
-  els.notesSheet.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (els.openPdfBtn) els.openPdfBtn.disabled = false;
+  if (els.quickPdfBar) els.quickPdfBar.classList.remove("hidden");
+  // Preview ke head (PDF buttons) par le jao, beech ke blank hisse par nahi
+  const panel = els.notesSheet.closest(".preview-panel") || els.notesSheet;
+  panel.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 document.querySelectorAll('input[name="style"]').forEach((r) =>
   r.addEventListener("change", () => {
@@ -829,32 +851,89 @@ document.querySelectorAll('input[name="style"]').forEach((r) =>
 function safeFileName(title) {
   return (title || "PadhNotes").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").slice(0, 70) || "PadhNotes";
 }
+/* Text-based PDF: notes data se seedha jsPDF, koi screenshot/canvas nahi.
+   Isi liye iPhone par blank PDF nahi aata. Generation synchronous hai,
+   taaki tap ka user-gesture download/open ke liye zinda rahe. */
+function buildCurrentPdf() {
+  if (!currentNotes) throw new Error("Pehle notes generate karo");
+  if (!window.PadhPdf) throw new Error("PDF engine load nahi hua");
+  if (!window.jspdf || !window.jspdf.jsPDF) throw new Error("jsPDF library load nahi hui");
+  const doc = window.PadhPdf.buildPdf(currentNotes, window.jspdf.jsPDF);
+  const blob = doc.output("blob");
+  if (!blob || blob.size < 800) throw new Error("PDF khaali bana");
+  return { blob, fileName: safeFileName(currentNotes.title) + ".pdf",
+           pages: doc.__padhnotesPages || 0 };
+}
+function triggerBlobDownload(blob, fileName) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  a.target = "_blank";           // iPhone Safari: PDF preview khulega, wahan Share > Save to Files
+  a.rel = "noopener";
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 60000);
+  return url;
+}
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+async function ensureJsPdf() {
+  if (window.jspdf && window.jspdf.jsPDF) return true;
+  // Pehla CDN fail ho toh doosra CDN try karo (page load par bhi preload hota hai)
+  for (const src of [
+    "https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js",
+    "https://unpkg.com/jspdf@2.5.1/dist/jspdf.umd.min.js",
+  ]) {
+    try {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = src; script.onload = resolve; script.onerror = reject;
+        document.head.appendChild(script);
+      });
+      if (window.jspdf && window.jspdf.jsPDF) return true;
+    } catch (e) { /* agla CDN */ }
+  }
+  return false;
+}
 async function downloadPdf() {
   if (!currentNotes) return;
-  const fileName = safeFileName(currentNotes.title) + ".pdf";
-  const pages = [...els.notesSheet.querySelectorAll(".handbook-page")];
-  if (window.html2canvas && window.jspdf && window.jspdf.jsPDF && pages.length) {
-    setStatus(els.pdfStatus, lang === "hi" ? "Handbook PDF ban raha hai, thoda ruko..." : "Making your handbook PDF, please wait...");
-    try {
-      const pdf = new window.jspdf.jsPDF("p", "mm", "a4");
-      for (let i = 0; i < pages.length; i++) {
-        const canvas = await window.html2canvas(pages[i],
-          { scale: 2, useCORS: true, backgroundColor: "#fffdf7" });
-        const img = canvas.toDataURL("image/jpeg", 0.92);
-        if (i > 0) pdf.addPage();
-        pdf.addImage(img, "JPEG", 0, 0, 210, 297);
-      }
-      pdf.save(fileName);
-      setStatus(els.pdfStatus, lang === "hi" ? "✓ Handbook PDF download ho gaya." : "✓ Handbook PDF downloaded.", "ok");
-      return;
-    } catch (e) { /* print fallback */ }
+  setStatus(els.pdfStatus, "Making your handbook PDF…");
+  try {
+    if (!(window.jspdf && window.jspdf.jsPDF)) await ensureJsPdf();
+    const { blob, fileName, pages } = buildCurrentPdf();
+    triggerBlobDownload(blob, fileName);
+    setStatus(els.pdfStatus, IS_IOS
+      ? "✓ PDF ready (" + pages + " pages). Agar download shuru na ho toh Open PDF dabao, phir Share > Save to Files."
+      : "✓ Handbook PDF downloaded (" + pages + " pages).", "ok");
+  } catch (e) {
+    setStatus(els.pdfStatus,
+      "PDF nahi bana (" + (e && e.message ? e.message : "error") + "). Page refresh karke phir PDF download dabao, ya Print > Save as PDF karo.", "err");
   }
-  setStatus(els.pdfStatus, lang === "hi"
-    ? "Direct PDF nahi bana — print window khul raha hai, wahan “Save as PDF” chuno."
-    : "Direct PDF failed — opening print, choose “Save as PDF” there.", "err");
-  window.print();
+}
+async function openPdf() {
+  if (!currentNotes) return;
+  setStatus(els.pdfStatus, "Opening your handbook PDF…");
+  try {
+    if (!(window.jspdf && window.jspdf.jsPDF)) await ensureJsPdf();
+    const { blob, pages } = buildCurrentPdf();
+    const url = URL.createObjectURL(blob);
+    const win = window.open(url, "_blank");
+    if (!win) window.location.href = url; // popup block ho toh isi tab mein kholo
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
+    setStatus(els.pdfStatus, IS_IOS
+      ? "✓ PDF khul gaya (" + pages + " pages). Save karne ke liye Share > Save to Files dabao."
+      : "✓ PDF opened in a new tab (" + pages + " pages).", "ok");
+  } catch (e) {
+    setStatus(els.pdfStatus,
+      "PDF nahi khula (" + (e && e.message ? e.message : "error") + "). Page refresh karke phir try karo.", "err");
+  }
 }
 els.pdfBtn.addEventListener("click", downloadPdf);
+if (els.openPdfBtn) els.openPdfBtn.addEventListener("click", openPdf);
+if (els.quickPdfBtn) els.quickPdfBtn.addEventListener("click", downloadPdf);
+if (els.quickOpenPdfBtn) els.quickOpenPdfBtn.addEventListener("click", openPdf);
 els.printBtn.addEventListener("click", () => window.print());
 els.copyBtn.addEventListener("click", async () => {
   if (!currentNotes) return;
@@ -882,8 +961,12 @@ function loadHistory() {
   catch (e) { return []; }
 }
 function saveToHistory(notes) {
+  // Structured data save karo (html nahi): preview dobara ban jayega aur
+  // text-PDF ke liye sections/formulas/questions hamesha milenge.
   const item = { id: Date.now().toString(36), title: notes.title, subject: notes.subject,
-    style: notes.style, html: notes.html, markdown: notes.markdown,
+    style: notes.style, markdown: notes.markdown,
+    sections: notes.sections, formulas: notes.formulas, examples: notes.examples,
+    summary: notes.summary, questions: notes.questions, include: notes.include,
     createdAt: notes.createdAt, video: notes.video, wordCount: notes.wordCount, notice: notes.notice, sourceKind: notes.sourceKind };
   const list = [item, ...loadHistory().filter((x) => x.title !== item.title || x.createdAt !== item.createdAt)];
   try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, 200))); }
@@ -1169,3 +1252,5 @@ applySettings();
 /* ---------------- Init ---------------- */
 applyLang();
 updateStats();
+// jsPDF CDN page load par hi check kar lo, taaki PDF tap par wait/gesture-loss na ho
+if (!(window.jspdf && window.jspdf.jsPDF)) ensureJsPdf();

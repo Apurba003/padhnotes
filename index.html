@@ -69,6 +69,11 @@
           <li data-step="captions">Fetching captions</li><li data-step="notes">Generating notes</li>
           <li data-step="done">PDF ready</li>
         </ol>
+        <div id="quickPdfBar" class="quick-pdf-bar hidden">
+          <button id="quickPdfBtn" class="quick-pdf-btn" type="button">⬇ PDF download</button>
+          <button id="quickOpenPdfBtn" class="quick-open-btn" type="button">Open PDF</button>
+          <p>iPhone par download na ho toh <strong>Open PDF</strong> dabao, phir Share → Save to Files.</p>
+        </div>
         <div id="attachmentBar" class="attachment-bar hidden"></div>
         <div class="composer-advanced-row">
           <button id="sampleQuickBtn" class="text-btn" type="button">Try sample</button>
@@ -146,6 +151,7 @@
             <div><h2>Handbook preview</h2><p class="muted small">A4 cover • contents • chapters • page numbers</p></div>
             <div class="btn-row">
               <button id="pdfBtn" class="btn btn-primary" type="button" disabled>⬇ PDF download</button>
+              <button id="openPdfBtn" class="btn" type="button" disabled>Open PDF</button>
               <button id="printBtn" class="btn" type="button" disabled>Print</button>
               <button id="copyBtn" class="btn" type="button" disabled>Copy</button>
               <button id="mdBtn" class="btn" type="button" disabled>.md</button>
@@ -200,8 +206,8 @@
   </div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="pdf.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
