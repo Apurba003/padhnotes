@@ -446,51 +446,182 @@ function captionsOk(text) {
 els.fetchCaptionsBtn.addEventListener("click", fetchCaptions);
 
 /* ---------------- Transcript saaf karna ---------------- */
+function toRoman(text) {
+  let x = String(text || "");
+  if (window.PadhPdf && window.PadhPdf.transliterateDevanagari) {
+    x = window.PadhPdf.transliterateDevanagari(x);
+  }
+  // Common ASR spellings -> readable Roman Hinglish / English terms
+  const fixes = [
+    [/\breshiyo\b/gi,"ratio"],[/\bresho\b/gi,"ratio"],[/\bparsent\b/gi,"percent"],
+    [/\bparsentage\b/gi,"percentage"],[/\bpratishat\b/gi,"percent"],
+    [/\bsamaanu?paat\b/gi,"proportion"],[/\banupaat\b/gi,"ratio"],
+    [/\bsavaal\b/gi,"sawaal"],[/\bjavaab\b/gi,"jawaab"],[/\bmatalab\b/gi,"matlab"],
+    [/\bsamajh\b/gi,"samajh"],[/\bdhayaan\b/gi,"dhyaan"],[/\bdekhi?ye\b/gi,"dekhiye"],
+    [/\bkarate\b/gi,"karte"],[/\bhotaa\b/gi,"hota"],[/\bhotee\b/gi,"hoti"],
+    [/\bchaahi?ye\b/gi,"chahiye"],[/\bliye\b/gi,"liye"],[/\bkyaa\b/gi,"kya"],
+    [/\bnahi[mn]?\b/gi,"nahi"],[/\bhai[mn]\b/gi,"hai"],[/\bme[mn]\b/gi,"mein"],
+    [/\bse[mn]\b/gi,"se"],[/\bko[mn]\b/gi,"ko"],[/\baur\b/gi,"aur"],
+    [/\bpaart\b/gi,"part"],[/\bseshan\b/gi,"session"],[/\bproporshan\b/gi,"proportion"],
+    [/\binakam\b/gi,"income"],[/\beksapendichar\b/gi,"expenditure"],[/\bvailyoo\b/gi,"value"],
+    [/\byoonitaree\b/gi,"unitary"],[/\bmethad\b/gi,"method"],[/\bkveshchan\b/gi,"question"],
+    [/\bsapoj\b/gi,"suppose"],[/\bthard\b/gi,"third"],[/\bphorth\b/gi,"fourth"],
+    [/\beliment\b/gi,"element"],[/\bvaatar\b/gi,"water"],[/\bleetar\b/gi,"litre"],
+    [/\btopik\b/gi,"topic"],[/\baproch\b/gi,"approach"],[/\bsolv\b/gi,"solve"],
+    [/\btaaim\b/gi,"time"],[/\bknpleet\b/gi,"complete"],[/\bchenj\b/gi,"change"],
+    [/\bbailensing\b/gi,"balancing"],[/\bgoldan\b/gi,"golden"],[/\brools\b/gi,"rules"],
+    [/\bmaijik\b/gi,"magic"],[/\bvet\b/gi,"weight"],[/\bsinpal\b/gi,"simple"],
+    [/\bmeening\b/gi,"meaning"],[/\bsevings\b/gi,"savings"],[/\bphlor\b/gi,"floor"],[/\btophee\b/gi,"toffee"],[/\bprodakt\b/gi,"product"],[/\bstaarta\b/gi,"start"],[/\bdephineshan\b/gi,"definition"],[/\bdiskas\b/gi,"discuss"],[/\bsailaree\b/gi,"salary"],[/\bphiksd\b/gi,"fixed"],[/\bsevan\b/gi,"seven"],[/\bproporshanal\b/gi,"proportional"],[/\bpraais\b/gi,"price"],[/\bprophit\b/gi,"profit"],[/\bkejee\b/gi,"kg"],[/\bleval\b/gi,"level"],[/\bbesik\b/gi,"basic"],[/\bedavaans\b/gi,"advanced"],[/\bsinpala?\b/gi,"simple"],[/\bkainsil\b/gi,"cancel"],[/\bgalat\b/gi,"galat"],[/\b Oph\b/g," of"],[/\boph\b/gi,"of"],
+  ];
+  for (const [re, rep] of fixes) x = x.replace(re, rep);
+  return x.replace(/\s+/g, " ").trim();
+}
+function normWords(text) {
+  return toRoman(text).toLowerCase().replace(/[^a-z0-9%\s]/g, " ").split(/\s+/).filter(Boolean);
+}
 function cleanTranscript(raw) {
   let s = String(raw || "");
   s = s.replace(/^\uFEFF/, "");
   s = s.replace(/^WEBVTT.*$/gm, "");
   s = s.replace(/^(Kind|Language):.*$/gm, "");
-  s = s.replace(/^\d+\s*$/gm, "");                                   // SRT numbers
+  s = s.replace(/^\d+\s*$/gm, "");
   s = s.replace(/\d{1,2}:\d{2}(:\d{2})?([.,]\d+)?\s*-->\s*\d{1,2}:\d{2}(:\d{2})?([.,]\d+)?/g, " ");
-  s = s.replace(/\[\d{1,2}:\d{2}(:\d{2})?\]/g, " ");                 // [12:34]
-  s = s.replace(/(^|\n)\s*\d{1,2}:\d{2}(:\d{2})?\s+/g, "$1");        // line-start timestamps
-  s = s.replace(/<[^>]+>/g, " ");                                    // html tags
+  s = s.replace(/\[\d{1,2}:\d{2}(:\d{2})?\]/g, " ");
+  s = s.replace(/(^|\n)\s*\d{1,2}:\d{2}(:\d{2})?\s+/g, "$1");
+  s = s.replace(/<[^>]+>/g, " ");
   s = s.replace(/\[(music|applause|laughter|inaudible)\]/gi, " ");
-  s = s.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
-  // Auto-captions ki dohraai hui lines hatao
+  s = s.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, " ");
+
+  /* Rolling ASR captions: har nayi line pichli line ko dohrati hai.
+     Word-stream banao aur suffix/prefix overlap hata kar sirf naye shabd jodo. */
   const lines = s.split(/\n+/).map((x) => x.trim()).filter(Boolean);
-  const dedup = [];
-  for (let line of lines) {
-    const prev = dedup[dedup.length - 1];
-    if (prev && line.toLowerCase() === prev.toLowerCase()) continue;
-    if (prev && line.toLowerCase().startsWith(prev.toLowerCase() + " ")) {
-      line = line.slice(prev.length).trim();   // rolling caption: sirf naye shabd
-      if (!line) continue;
+  let stream = [];
+  const seenLines = new Set();
+  for (const rawLine of lines) {
+    const line = toRoman(rawLine);
+    const words = line.split(/\s+/).filter(Boolean);
+    if (!words.length) continue;
+    const key = words.join(" ").toLowerCase();
+    if (seenLines.has(key)) continue;
+    seenLines.add(key);
+    // Sabse lamba overlap: stream ka suffix == nayi line ka prefix
+    let overlap = 0;
+    const normTok = (w) => w.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/(.)\1+/g, "$1").replace(/a$/, "");
+    const maxOv = Math.min(stream.length, words.length);
+    for (let k = maxOv; k >= 2; k--) {
+      const suf = stream.slice(-k).map(normTok).join(" ");
+      const pre = words.slice(0, k).map(normTok).join(" ");
+      if (suf === pre) { overlap = k; break; }
     }
-    dedup.push(line);
+    // Line ka bada hissa stream ke aakhir mein pehle se hai (ASR revision) toh
+    // sirf woh shabd jodo jo stream mein nahi hain
+    if (!overlap && words.length >= 6) {
+      const tail = new Set(stream.slice(-40).map(normTok));
+      const fresh = words.filter((w) => !tail.has(normTok(w)));
+      if (fresh.length <= 2) continue;
+    }
+    // Nayi line poori stream ke andar pehle aa chuki hai toh skip
+    if (overlap === words.length) continue;
+    stream = stream.concat(words.slice(overlap));
   }
-  s = dedup.join(" ");
-  s = s.replace(/\s+/g, " ").trim();
-  return s;
+  s = stream.join(" ");
+  // Consecutive duplicate words aur repeated phrases hatao
+  s = s.replace(/\b(\w+)(\s+\1\b)+/gi, "$1");
+  for (let n = 6; n >= 3; n--) {
+    const re = new RegExp("\\b((?:\\w+\\s+){" + (n - 1) + "}\\w+)(\\s+\\1\\b)+", "gi");
+    s = s.replace(re, "$1");
+  }
+  s = removeRepeatedPhrases(s);
+  return toRoman(s);
 }
+function removeRepeatedPhrases(text) {
+  // ASR revision: "behatareen aur gajab ke ... behatareen aur gajab ke ..."
+  // Paas-paas dohraaya gaya 4+ shabd ka hissa ek baar rakho (dusra, poora wala).
+  let words = String(text || "").split(/\s+/).filter(Boolean);
+  const norm = (w) => w.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/(.)\1+/g, "$1").replace(/a$/, "");
+  let changed = true, guard = 0;
+  while (changed && guard++ < 6) {
+    changed = false;
+    outer:
+    for (let i = 0; i < words.length; i++) {
+      for (let j = i + 4; j < Math.min(words.length, i + 28); j++) {
+        let k = 0;
+        while (j + k < words.length && norm(words[i + k]) === norm(words[j + k]) && norm(words[i + k])) k++;
+        if (k >= 4) { words.splice(i, j - i); changed = true; break outer; }
+      }
+    }
+  }
+  return words.join(" ");
+}
+const CLAUSE_START = /^(lekin|magar|aur|toh|to|matlab|yaani|yani|example|for example|maan lo|suppose|isliye|kyunki|kyunki|agar|jab|phir|ab|dekho|samjho|note|important|formula|shortcut|trick|rule|pehle|dusra|teesra|first|second|finally|however|therefore|because|if|when|so)\b/i;
 function splitSentences(text) {
-  const parts = text
-    .replace(/([.!?।])\s+/g, "$1\n")
+  const rawParts = String(text || "")
+    .replace(/([.!?])\s+/g, "$1\n")
     .split(/\n+/)
     .map((x) => x.trim())
     .filter((x) => x.length > 2);
-  // Bina full-stop wale lambe transcript ko shabdon se todo
   const out = [];
-  for (const p of parts) {
-    const words = p.split(/\s+/);
-    if (words.length <= 45) { out.push(p); continue; }
-    for (let i = 0; i < words.length; i += 32) {
-      const chunk = words.slice(i, i + 32).join(" ");
-      if (chunk.length > 2) out.push(chunk);
+  for (const part of rawParts) {
+    const words = part.split(/\s+/).filter(Boolean);
+    if (words.length <= 34) { out.push(part); continue; }
+    /* Bina full-stop ASR: clause markers par todo, 16-30 shabd ke
+       complete-ish sentences banao, beech se kata fragment nahi. */
+    let cur = [];
+    const flush = () => { if (cur.length >= 5) out.push(cur.join(" ")); cur = []; };
+    for (let i = 0; i < words.length; i++) {
+      const rest = words.slice(i, i + 3).join(" ");
+      if (cur.length >= 16 && CLAUSE_START.test(rest)) flush();
+      cur.push(words[i]);
+      if (cur.length >= 30) {
+        // Agle clause marker tak badhao (max 38) taaki sentence adhoora na kate
+        let j = i + 1;
+        while (j < words.length && cur.length < 38 && !CLAUSE_START.test(words.slice(j, j + 3).join(" "))) {
+          cur.push(words[j]); j++;
+        }
+        i = j - 1; flush();
+      }
+    }
+    if (cur.length) {
+      if (cur.length < 8 && out.length) out[out.length - 1] += " " + cur.join(" ");
+      else flush();
     }
   }
+  // Short fragments ko agle sentence se jodo; exact/near duplicates hatao
+  const merged = [];
+  for (const snt of out) {
+    const w = snt.split(/\s+/).length;
+    if (w < 6 && merged.length) merged[merged.length - 1] += " " + snt;
+    else merged.push(snt);
+  }
+  const seen = new Set(), uniq = [];
+  for (const snt of merged) {
+    const key = normWords(snt).join(" ");
+    if (!key || seen.has(key)) continue;
+    seen.add(key); uniq.push(snt);
+  }
+  return uniq;
+}
+function similarity(a, b) {
+  const A = new Set(normWords(a)), B = new Set(normWords(b));
+  if (!A.size || !B.size) return 0;
+  let inter = 0; for (const w of A) if (B.has(w)) inter++;
+  return inter / Math.min(A.size, B.size);
+}
+function dedupeSimilar(items, threshold) {
+  const out = [];
+  for (const item of items) {
+    if (!item) continue;
+    if (out.some((x) => similarity(x, item) >= (threshold || 0.72))) continue;
+    out.push(item);
+  }
   return out;
+}
+function capText(text, max) {
+  const x = toRoman(text);
+  if (x.length <= max) return x;
+  const cut = x.slice(0, max);
+  const at = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf(", "), cut.lastIndexOf(" "));
+  return (at > max * 0.55 ? cut.slice(0, at) : cut).trim().replace(/[,;:]$/, "") + ".";
 }
 function updateStats() {
   const words = els.transcript.value.trim() ? els.transcript.value.trim().split(/\s+/).length : 0;
@@ -518,7 +649,7 @@ const STOP = new Set(("the a an and or of to in is are was were be been for on w
   "hai hain tha thi ko ka ki ke mein me se par aur ya bhi nahi toh to hum aap ye yeh woh wo ek do teen " +
   "kar karo karke hoga hogi hote hota hoti raha rahi rahe gaya gayi gaye liye wala wali wale " +
   "you we they he she i my your our their will would can could should do does did have has had not but if then so " +
-  "matlab yani jaise dekho samjho dhyaan do baat cheez tarah tarike se").split(/\s+/));
+  "matlab yani jaise dekho samjho dhyaan do baat cheez tarah tarike se dosto doston bhai sir ji haan theek achha accha bilkul suno batao bolo samjha aaya gaya raha wala wali agar main bhee aap aapako aapakaa aapake yah yahaan vahaan gayaa hogaa sakataa sakatee jaaegaa jaaegee naheen vaalaa vaalee vaale karataa karate hotaa hotee chaahe kyonki isalie isakaa isakee isake usakaa unakaa unake jisa jise kise kyaa kab kahaan kitanaa kitanee kitane saare sabhee kuchh koee har sabase baraa chhotaa liyaa diyaa kiyaa huaa huee rahaa rahee chalaa chalee aataa aatee jaataa jaatee letaa letee detaa detee bolataa kahataa kahatee samajhataa maanaa maan leke cheej mujhe hoon chaahie chahiye beech saal phir baraabar baithe karenge isako usako inako unako jisko kisko meraa meree teraa teree hamaraa hamaaraa tumhaaraa apanaa apanee apane doosaraa doosaree teesaraa pehalaa pehalee aakhiree vaala vaalee jyaadaa isamen lekin itanaa donon rahegaa rahegee kahaa aise thaa thee baad paas oopar neeche andar baahar peeche aage samane").split(/\s+/));
 const CUE = /(important|dhyaan|note karo|yaad rakho|formula|shortcut|trick|rule|definition|matlab|kehte hain|kaha jata|is called|means|always|hamesha|kabhi nahi|exam mein|exam me|question aata|dhyan)/i;
 const EXAMPLE_RE = /(example|for instance|maan lo|maan lijiye|suppose|jaise ki|udahaaran|udaharan|let us take|lets take)/i;
 const FORMULA_RE = /([A-Za-z0-9%)\]]\s*=\s*[^.;]{2,60}|[0-9]+\s*:\s*[0-9]+|[0-9]+(\.[0-9]+)?\s*%|√\s*[0-9]+|[A-Za-z]\s*\/\s*[A-Za-z0-9]+|x\s*=\s*[0-9]+)/;
@@ -540,16 +671,19 @@ function scoreSentence(s, freq) {
   if (CUE.test(s)) score += 14;
   if (FORMULA_RE.test(s)) score += 10;
   if (/\d/.test(s)) score += 4;
-  if (words.length < 5) score -= 8;
-  if (words.length > 42) score -= 6;
+  if (words.length < 7) score -= 12;
+  if (words.length > 34) score -= 10;
+  if (words.length >= 11 && words.length <= 30) score += 5;
+  if (/^(aur|lekin|toh|to|phir|ab|yeh|ye|wo|woh)\b/i.test(s.trim())) score -= 4;
+  if (/\b(dosto|doston|bhai|samajh aaya|theek hai na|hai na)\b/i.test(s)) score -= 8;
   return score;
 }
 function headingFor(chunk, freq, index) {
   // Chunk ke sabse zyada aane wale 2-3 topic shabd se heading
   const local = new Map();
   for (const s of chunk) {
-    for (const w of s.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/)) {
-      if (w.length > 3 && !STOP.has(w) && !/^\d+$/.test(w)) local.set(w, (local.get(w) || 0) + 1);
+    for (const w of normWords(s)) {
+      if (w.length > 3 && !STOP.has(w) && !/^\d+$/.test(w) && !/^(dosto|doston|sawaal|jawaab|baat|cheez|tarah|bhai)$/.test(w)) local.set(w, (local.get(w) || 0) + 1);
     }
   }
   const top = [...local.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([w]) =>
@@ -558,11 +692,95 @@ function headingFor(chunk, freq, index) {
   return t("docPart") + " " + (index + 1);
 }
 function tidySentence(s) {
-  let x = String(s||"").replace(/\s+/g, " ").trim();
-  if(!x) return "";
+  let x = capText(s, 300);
+  if (!x) return "";
   x = x.charAt(0).toUpperCase() + x.slice(1);
-  if (!/[.!?।]$/.test(x)) x += ".";
+  if (!/[.!?]$/.test(x)) x += ".";
   return x;
+}
+function formulaFragment(s) {
+  const x = toRoman(s);
+  const m = x.match(/[^.;]{0,70}(?:[A-Za-z0-9%)\]]\s*=\s*[^.;]{2,70}|[0-9]+\s*:\s*[0-9]+(?:\s*:\s*[0-9]+)?|[0-9]+(?:\.[0-9]+)?\s*%|sqrt\s*[0-9]+)[^.;]{0,50}/i);
+  return tidySentence(m ? m[0] : x);
+}
+function makePracticeQuestions(sections, formulas, examples, sentences, title) {
+  const qs = [], answers = []; let ratioQ = 0, percentQ = 0;
+  const pool = formulas.concat(examples).concat(sentences.filter((x) => /\d/.test(x)).slice(0, 40));
+  const used = new Set();
+  for (const item of pool) {
+    if (qs.length >= 7) break;
+    const text = toRoman(item);
+    let m;
+    // Ratio a:b -> parts of a total
+    if (ratioQ < 2 && (m = text.match(/\b(\d{1,3})\s*:\s*(\d{1,3})\b/)) && !used.has("r" + m[0])) {
+      const a = +m[1], b = +m[2];
+      if (a > 0 && b > 0 && a !== b) {
+        used.add("r" + m[0]); ratioQ++;
+        const total = (a + b) * 20;
+        qs.push("Two quantities are in the ratio " + a + " : " + b + ". If their total is " + total + ", find each quantity.");
+        answers.push((total * a / (a + b)) + " and " + (total * b / (a + b)));
+        continue;
+      }
+    }
+    // Percent p% of N
+    if (percentQ < 2 && (m = text.match(/\b(\d{1,3}(?:\.\d+)?)\s*%/)) && !used.has("p" + m[1])) {
+      const p = parseFloat(m[1]);
+      if (p > 0 && p <= 100) {
+        used.add("p" + m[1]); percentQ++;
+        const base = 800;
+        qs.push("Find " + p + "% of " + base + ". Show the shortcut you use.");
+        answers.push(String(Math.round(base * p) / 100));
+        continue;
+      }
+    }
+    // Equation with numbers: ask to verify / solve variant
+    if ((m = text.match(/\b([A-Za-z])\s*=\s*(\d+(?:\.\d+)?)\s*([+\-*/x])\s*(\d+(?:\.\d+)?)/)) && !used.has("e" + m[0])) {
+      used.add("e" + m[0]);
+      const a = parseFloat(m[2]), b = parseFloat(m[4]);
+      const val = m[3] === "+" ? a + b : m[3] === "-" ? a - b : m[3] === "/" ? (b ? a / b : 0) : a * b;
+      qs.push("Using the relation " + m[1] + " = " + m[2] + " " + m[3] + " " + m[4] + " from the lecture, calculate the value of " + m[1] + ".");
+      answers.push(String(Math.round(val * 100) / 100));
+      continue;
+    }
+    // Any two numbers: difference / sum practice tied to lecture numbers
+    const nums = (text.match(/\b\d{2,5}\b/g) || []).map(Number).filter((n) => n > 0);
+    if (nums.length >= 2 && qs.length < 5 && !used.has("n" + nums[0] + "-" + nums[1])) {
+      used.add("n" + nums[0] + "-" + nums[1]);
+      const big = Math.max(nums[0], nums[1]), small = Math.min(nums[0], nums[1]);
+      if (big !== small) {
+        qs.push("In the lecture the numbers " + big + " and " + small + " appear. Write them as a ratio in simplest form and find their difference.");
+        const g = (function gcd(a, b) { return b ? gcd(b, a % b) : a; })(big, small);
+        answers.push((big / g) + " : " + (small / g) + "; difference " + (big - small));
+      }
+    }
+  }
+  // Concept questions tied to actual headings + formulas (not generic)
+  for (const sec of sections) {
+    if (qs.length >= 10) break;
+    const point = sec.points.find((pt) => /\d|=|:/.test(pt)) || sec.points[0];
+    if (point) {
+      const nums = (point.match(/\b\d+(?:\.\d+)?\b/g) || []).slice(0, 3);
+      qs.push("Chapter \"" + sec.heading + "\"" + (nums.length ? " (numbers in lecture: " + nums.join(", ") + ")" : "") +
+        ": write the main rule from this chapter and solve one example using it.");
+      answers.push("See chapter: " + sec.heading);
+    }
+  }
+  if (qs.length < 4) {
+    qs.push("Write the main formula or rule of " + title + " and solve one example with it.");
+    answers.push("See Formulas section");
+  }
+  // Question + answer hamesha pair mein dedupe karo, warna answer key galat hogi
+  const pairs = [];
+  qs.forEach((q, i) => {
+    if (pairs.some((pr) => similarity(pr.q, q) >= 0.92)) return;
+    pairs.push({ q, a: answers[i] || "" });
+  });
+  const finalQs = pairs.slice(0, 9).map((pr) => pr.q);
+  const finalAns = pairs.slice(0, 9).map((pr) => pr.a).filter(Boolean);
+  if (finalAns.length) {
+    finalQs.push("Answer key: " + pairs.slice(0, 9).map((pr, i) => (i + 1) + ") " + (pr.a && pr.a.length < 40 ? pr.a : "see notes")).join("  "));
+  }
+  return finalQs.slice(0, 10);
 }
 function outlineSections(title) {
   const meta = videoMeta || {};
@@ -607,8 +825,8 @@ function generateNotes() {
      toh title + description + chapters se outline notes. Hamesha notes milenge. */
   const raw = els.transcript.value.trim();
   const text = cleanTranscript(raw);
-  const title = els.notesTitle.value.trim() ||
-    (videoMeta && videoMeta.title) || "My Class Notes";
+  const title = toRoman(els.notesTitle.value.trim() ||
+    (videoMeta && videoMeta.title) || "My Class Notes");
   const detail = els.detail.value;
   const sentences = text ? splitSentences(text) : [];
   let sections = [], formulas = [], examples = [], summary = [], questions = [];
@@ -617,33 +835,51 @@ function generateNotes() {
   if (sentences.length) {
     // Lambe lecture par hazaaron pages na banein (iPhone preview blank/crash hota tha):
     // sections cap rakho, chunk bada karke best points chuno.
-    const maxSections = detail === "short" ? 10 : detail === "detailed" ? 24 : 16;
+    const maxSections = detail === "short" ? 8 : detail === "detailed" ? 12 : 10;
     const basePerSection = detail === "short" ? 14 : detail === "detailed" ? 7 : 10;
     const perSection = Math.max(basePerSection, Math.ceil(sentences.length / maxSections));
-    const pointsPerSection = detail === "short" ? 4 : detail === "detailed" ? 9 : 6;
+    const pointsPerSection = detail === "short" ? 4 : detail === "detailed" ? 7 : 6;
+    const usedPoints = [];
     const freq = wordFreq(sentences);
     for (let i = 0; i < sentences.length; i += perSection) {
       const chunk = sentences.slice(i, i + perSection);
-      const ranked = chunk.map((x, j) => ({ s: x, j, score: scoreSentence(x, freq) }))
-        .sort((a, b) => b.score - a.score)
-        .slice(0, Math.min(pointsPerSection, chunk.length))
-        .sort((a, b) => a.j - b.j);
-      sections.push({ heading: headingFor(chunk, freq, sections.length),
-        points: ranked.map((r) => tidySentence(r.s)).filter(Boolean) });
+      const rankedAll = chunk.map((x, j) => ({ s: x, j, score: scoreSentence(x, freq) }))
+        .sort((a, b) => b.score - a.score);
+      const picked = [];
+      for (const r of rankedAll) {
+        if (picked.length >= pointsPerSection) break;
+        const point = tidySentence(r.s);
+        if (!point || point.split(/\s+/).length < 6) continue;
+        if (usedPoints.some((u) => similarity(u, point) >= 0.65)) continue;
+        picked.push({ ...r, point }); usedPoints.push(point);
+      }
+      picked.sort((a, b) => a.j - b.j);
+      if (picked.length) {
+        let heading = toRoman(headingFor(chunk, freq, sections.length));
+        if (sections.some((sec) => sec.heading === heading)) heading += " - Part " + (sections.length + 1);
+        sections.push({ heading, points: picked.map((r) => r.point) });
+      }
     }
-    formulas = [...new Set(sentences.filter((x) => FORMULA_RE.test(x)).map(tidySentence))].filter(Boolean).slice(0, 14);
-    examples = [...new Set(sentences.filter((x) => EXAMPLE_RE.test(x)).map(tidySentence))].filter(Boolean).slice(0, 10);
-    const summaryCount = detail === "short" ? 4 : detail === "detailed" ? 9 : 6;
-    summary = sentences.map((x, j) => ({ s: x, j, score: scoreSentence(x, freq) }))
-      .sort((a, b) => b.score - a.score).slice(0, Math.min(summaryCount, sentences.length))
-      .sort((a, b) => a.j - b.j).map((r) => tidySentence(r.s)).filter(Boolean);
+    formulas = dedupeSimilar(sentences.filter((x) => FORMULA_RE.test(x)).map(formulaFragment).filter(Boolean), 0.7).slice(0, 8);
+    examples = dedupeSimilar(sentences.filter((x) => EXAMPLE_RE.test(x) && /\d/.test(x)).map(tidySentence).filter(Boolean), 0.7).slice(0, 4);
+    if (!examples.length) examples = dedupeSimilar(sentences.filter((x) => EXAMPLE_RE.test(x)).map(tidySentence).filter(Boolean), 0.7).slice(0, 4);
+    const summaryCount = detail === "short" ? 4 : 5;
+    const summaryRanked = sentences.map((x, j) => ({ s: x, j, score: scoreSentence(x, freq) }))
+      .sort((a, b) => b.score - a.score);
+    summary = [];
+    for (const r of summaryRanked) {
+      if (summary.length >= summaryCount) break;
+      const point = tidySentence(r.s);
+      if (summary.some((u) => similarity(u, point) >= 0.6)) continue;
+      summary.push(point);
+    }
     if (text.length < 800) {
       sourceKind = "partial-captions";
       notice = "Note: These notes were made from the captions available for this video (partial captions). " +
         "Watch the lecture and add your own points to complete them.";
       // Partial captions ke saath outline checklist bhi jod do, notes poore lagein
       const extra = outlineSections(title).filter((sec) => sec.heading !== "Lecture Overview");
-      sections = sections.concat(extra);
+      sections = sections.concat(extra).slice(0, 12);
     }
   } else {
     sourceKind = "outline";
@@ -657,21 +893,7 @@ function generateNotes() {
     if (!notice) notice = "Note: These are outline notes. Watch the lecture and add your own points under each heading.";
   }
 
-  for (const sec of sections.slice(0, 8)) {
-    questions.push("Explain the main points of " + sec.heading.replace(/ • /g, ", ") + " in your own words.");
-  }
-  for (const f of formulas.slice(0, 4)) {
-    questions.push("Solve one example of your own using: " + f);
-  }
-  const definitions = sentences.filter((x) => /(is called|means|definition)/i.test(x)).slice(0, 4);
-  for (const d of definitions) {
-    questions.push("Recall and write without looking: " + tidySentence(d));
-  }
-  if (questions.length < 3) {
-    questions.push("What is the main idea of " + title + "? Explain it in 5 lines.");
-    questions.push("Write all formulas and shortcuts from this lecture on one page.");
-    questions.push("Solve 10 practice questions from this topic notes-closed and note your mistakes.");
-  }
+  questions = makePracticeQuestions(sections, formulas, examples, sentences, title);
 
   const styleEl = document.querySelector('input[name="style"]:checked');
   const include = {
@@ -698,7 +920,7 @@ function handbookPage(n, pageNo, total, inner, cls) {
   return '<section class="handbook-page ' + (cls || "") + '">' +
     '<div class="page-header"><span>PadhNotes Handbook</span><span>' + esc(n.subject || "Class Notes") + '</span></div>' +
     '<div class="notes-doc">' + inner + '</div>' +
-    '<div class="page-footer"><span>Credit: Apurba Laskar</span><span>Page ' + pageNo + ' / ' + total + '</span></div>' +
+    '<div class="page-footer"><span>Credit: Apurba Laskar</span><span>Section ' + pageNo + ' / ' + total + '</span></div>' +
     '</section>';
 }
 function conceptDiagram(n) {
@@ -740,10 +962,10 @@ function renderNotesHtml(n) {
   // Table of contents
   let toc = '<p class="chapter-no">Contents</p><h2>Table of Contents</h2><ol class="toc-list">';
   n.sections.forEach((sec, i) => {
-    toc += '<li><b>' + String(i + 1).padStart(2, "0") + '</b><span>' + esc(sec.heading) + '</span><i></i><span>' + (i + 3) + '</span></li>';
+    toc += '<li><b>' + String(i + 1).padStart(2, "0") + '</b><span>' + esc(sec.heading) + '</span><i></i><span>Ch ' + (i + 1) + '</span></li>';
   });
-  if (hasAppendix) toc += '<li><b>A</b><span>Formulas, Examples & Summary</span><i></i><span>' + (n.sections.length + 3) + '</span></li>';
-  if (hasPractice) toc += '<li><b>B</b><span>Practice Questions</span><i></i><span>' + total + '</span></li>';
+  if (hasAppendix) toc += '<li><b>A</b><span>Formulas, Examples & Summary</span><i></i><span>App A</span></li>';
+  if (hasPractice) toc += '<li><b>B</b><span>Practice Questions</span><i></i><span>App B</span></li>';
   toc += '</ol>' + conceptDiagram(n);
   h += handbookPage(n, page++, total, toc, "toc-page");
 
@@ -753,8 +975,8 @@ function renderNotesHtml(n) {
     body += '<h3>' + t("docKeyPoints") + '</h3><ul>';
     for (const point of sec.points) body += '<li>' + esc(point) + '</li>';
     body += '</ul>';
-    const rows = sec.points.slice(0, 4).map((point, j) =>
-      '<tr><td>' + (j + 1) + '</td><td>' + esc(point) + '</td><td>☐</td></tr>').join("");
+    const rows = sec.points.slice(0, 3).map((point, j) =>
+      '<tr><td>' + (j + 1) + '</td><td>' + esc(capText(point, 150)) + '</td><td>☐</td></tr>').join("");
     body += '<h3>Quick Revision Table</h3><table class="key-table"><thead><tr><th>#</th><th>Point to remember</th><th>Done</th></tr></thead><tbody>' + rows + '</tbody></table>';
     if (i === 0) body += conceptDiagram(n);
     h += handbookPage(n, page++, total, body, "chapter-page");
@@ -831,13 +1053,32 @@ function showNotes(n) {
     if (!n.questions || !n.questions.length) n.questions = full.questions;
     if (!n.include) n.include = full.include;
   }
-  if (!n.html && n.sections && n.sections.length) n.html = renderNotesHtml(n);
-  if (!n.markdown && n.sections && n.sections.length) n.markdown = renderNotesMarkdown(n);
+  // Purani history ke Devanagari notes bhi Roman mein dikhao
+  n.title = toRoman(n.title || "My Class Notes");
+  if (n.sections) n.sections = n.sections.slice(0, 12).map((sec) => ({
+    heading: toRoman(sec.heading || "Key Points"),
+    points: dedupeSimilar((sec.points || []).map(tidySentence).filter(Boolean), 0.75).slice(0, 7),
+  })).filter((sec) => sec.points.length);
+  for (const k of ["formulas", "examples", "summary", "questions"]) {
+    if (Array.isArray(n[k])) n[k] = dedupeSimilar(n[k].map((x) => capText(x, 300)).filter(Boolean), 0.8);
+  }
+  n.html = n.sections && n.sections.length ? renderNotesHtml(n) : n.html;
+  n.markdown = n.sections && n.sections.length ? renderNotesMarkdown(n) : n.markdown;
   els.notesSheet.className = "sheet " + (n.style === "board" ? "sheet-board" : "sheet-clean");
   els.notesSheet.innerHTML = n.html || '<div class="empty-state"><p>Notes ready.</p><p class="muted">Tap PDF download below.</p></div>';
   els.pdfBtn.disabled = els.printBtn.disabled = els.copyBtn.disabled = els.mdBtn.disabled = false;
   if (els.openPdfBtn) els.openPdfBtn.disabled = false;
   if (els.quickPdfBar) els.quickPdfBar.classList.remove("hidden");
+  // Asli PDF page count batao (preview sections hain, pages nahi)
+  try {
+    if (window.PadhPdf && window.jspdf && window.jspdf.jsPDF) {
+      const doc = window.PadhPdf.buildPdf(n, window.jspdf.jsPDF);
+      const pages = doc.__padhnotesPages || (doc.getNumberOfPages && doc.getNumberOfPages());
+      const ps = document.getElementById("pdfStatus");
+      if (ps && pages) ps.textContent = "Notes ready: " + n.sections.length + " chapters \u2022 PDF " + pages + " pages. Tap PDF Download.";
+      n.pdfPages = pages;
+    }
+  } catch (e) { /* PDF count na mile toh bhi preview chalega */ }
   // Preview ke head (PDF buttons) par le jao, beech ke blank hisse par nahi
   const panel = els.notesSheet.closest(".preview-panel") || els.notesSheet;
   panel.scrollIntoView({ behavior: "smooth", block: "start" });

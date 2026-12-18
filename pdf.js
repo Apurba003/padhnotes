@@ -12,7 +12,7 @@
 
   /* ---------- Devanagari -> Roman (jsPDF standard font Devanagari nahi dikhata,
      isliye Hindi caption text Roman mein aata hai, blank kabhi nahi) ---------- */
-  var DEV_VOWEL = {"अ":"a","आ":"aa","इ":"i","ई":"ee","उ":"u","ऊ":"oo","ऋ":"ri","ए":"e","ऐ":"ai","ओ":"o","औ":"au","अं":"am","अः":"ah"};
+  var DEV_VOWEL = {"अ":"a","आ":"aa","इ":"i","ई":"ee","उ":"u","ऊ":"oo","ऋ":"ri","ए":"e","ऐ":"ai","ओ":"o","औ":"au","अं":"am","अः":"ah","ऑ":"o","ऍ":"e","ऎ":"e","ऒ":"o","ॲ":"a"};
   var DEV_MATRA = {"ा":"aa","ि":"i","ी":"ee","ु":"u","ू":"oo","ृ":"ri","े":"e","ै":"ai","ो":"o","ौ":"au","ं":"n","ँ":"n","ः":"h","ॅ":"e","ॉ":"o"};
   var DEV_CONS = {"क":"k","ख":"kh","ग":"g","घ":"gh","ङ":"ng","च":"ch","छ":"chh","ज":"j","झ":"jh","ञ":"ny",
     "ट":"t","ठ":"th","ड":"d","ढ":"dh","ण":"n","त":"t","थ":"th","द":"d","ध":"dh","न":"n",
@@ -74,14 +74,15 @@
     n.notice = sanitizeText(n.notice || "");
     n.createdAt = n.createdAt || new Date().toISOString();
     n.include = Object.assign({ summary: true, formulas: true, examples: true, questions: true }, n.include || {});
-    n.formulas = asArray(n.formulas).map(sanitizeText).filter(Boolean);
-    n.examples = asArray(n.examples).map(sanitizeText).filter(Boolean);
-    n.summary = asArray(n.summary).map(sanitizeText).filter(Boolean);
-    n.questions = asArray(n.questions).map(sanitizeText).filter(Boolean);
+    n.formulas = asArray(n.formulas).map(sanitizeText).filter(Boolean).slice(0,8);
+    n.examples = asArray(n.examples).map(sanitizeText).filter(Boolean).slice(0,4);
+    n.summary = asArray(n.summary).map(sanitizeText).filter(Boolean).slice(0,5);
+    n.questions = asArray(n.questions).map(sanitizeText).filter(Boolean).slice(0,11);
     n.sections = asArray(n.sections).map(function (sec) {
       return { heading: sanitizeText(sec && sec.heading) || "Key Points",
                points: asArray(sec && sec.points).map(sanitizeText).filter(Boolean) };
-    }).filter(function (sec) { return sec.points.length; });
+    }).filter(function (sec) { return sec.points.length; }).slice(0, 12);
+    n.sections.forEach(function(sec){ sec.points = sec.points.slice(0,7); });
 
     if (!n.sections.length && n.markdown) n.sections = sectionsFromMarkdown(n.markdown);
     if (!n.sections.length && n.html) n.sections = sectionsFromHtml(n.html);
@@ -227,7 +228,7 @@
       { size: 9, color: MUTED, align: "center", x: PAGE_W / 2, width: CONTENT_W, after: 4 });
   };
   Builder.prototype.table = function (points) {
-    var rows = points.slice(0, 5);
+    var rows = points.slice(0, 3).map(function(x){ return x.length>150 ? x.slice(0,147).replace(/\s+\S*$/,'')+'.' : x; });
     if (!rows.length) return;
     this.ensure(24);
     this.text("Quick Revision Table", { size: 13, style: "bold", after: 3 });
@@ -458,6 +459,9 @@
       });
     });
     doc.__padhnotesPages = total;
+    doc.__padhnotesSectionPages = sectionPages;
+    doc.__padhnotesAppendixPage = appendixPage;
+    doc.__padhnotesPracticePage = practicePage;
     return doc;
   }
 
