@@ -12,9 +12,8 @@ const els = {
   notesSheet: $("notesSheet"), pdfBtn: $("pdfBtn"), printBtn: $("printBtn"),
   copyBtn: $("copyBtn"), mdBtn: $("mdBtn"), pdfStatus: $("pdfStatus"),
   historyList: $("historyList"), clearHistoryBtn: $("clearHistoryBtn"),
-  langHi: $("langHi"), langEn: $("langEn"),
 };
-let lang = localStorage.getItem("padhnotes-lang") || "hi";
+const lang = "en"; // English only, per Apu
 let videoMeta = null;      // {id,title,author,thumb,url}
 let currentNotes = null;   // {title,subject,style,html,markdown,createdAt,video}
 
@@ -86,17 +85,10 @@ const I18N = {
 const t = (k) => (I18N[lang] && I18N[lang][k]) || I18N.hi[k] || k;
 
 function applyLang() {
-  document.documentElement.lang = lang === "hi" ? "hi-Latn" : "en";
+  document.documentElement.lang = "en";
   document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
-  els.langHi.classList.toggle("active", lang === "hi");
-  els.langEn.classList.toggle("active", lang === "en");
-  localStorage.setItem("padhnotes-lang", lang);
   renderHistory();
-  const cl = $("composerLangText");
-  if (cl) cl.textContent = lang === "hi" ? "Roman Hindi" : "English";
 }
-els.langHi.addEventListener("click", () => { lang = "hi"; applyLang(); });
-els.langEn.addEventListener("click", () => { lang = "en"; applyLang(); });
 
 function setStatus(el, msg, kind) {
   el.textContent = msg || "";
@@ -193,52 +185,138 @@ async function tryFetch(url) {
   } catch (e) { return ""; }
   finally { clearTimeout(timer); }
 }
+
+function validCaption(text){ return text && text.trim().length>200 && text.trim().split(/\s+/).length>35; }
+async function fetchText(url,opts,ms){
+  const ctrl=new AbortController(); const timer=setTimeout(()=>ctrl.abort(),ms||12000);
+  try{ const r=await fetch(url,{...(opts||{}),signal:ctrl.signal}); if(!r.ok) return ""; return await r.text(); }
+  catch(e){ return ""; } finally{ clearTimeout(timer); }
+}
+function captionTracksFromPlayer(jsonText){
+  try{ const j=typeof jsonText==="string"?JSON.parse(jsonText):jsonText;
+    const tracks=j?.captions?.playerCaptionsTracklistRenderer?.captionTracks||[];
+    return tracks.sort((a,b)=>((b.languageCode||"").startsWith("en")?1:0)-((a.languageCode||"").startsWith("en")?1:0));
+  }catch(e){ return []; }
+}
+async function captionsFromTracks(tracks){
+  for(const tr of tracks.slice(0,4)){
+    if(!tr.baseUrl) continue;
+    for(const fmt of ["json3","vtt",""]){
+      const raw=await fetchText(tr.baseUrl+(fmt?"&fmt="+fmt:""),null,12000);
+      const text=parseCaptionText(raw); if(validCaption(text)) return text;
+    }
+    // English translation of any track
+    const raw=await fetchText(tr.baseUrl+"&fmt=json3&tlang=en",null,12000);
+    const text=parseCaptionText(raw); if(validCaption(text)) return text;
+  }
+  return "";
+}
+async function strategyTimedtext(id){
+  const urls=[];
+  for(const l of ["en","en-IN","hi","hi-IN"]) for(const kind of ["","&kind=asr"]){
+    urls.push(`https://www.youtube.com/api/timedtext?v=${id}&lang=${l}${kind}&fmt=json3`);
+    urls.push(`https://video.google.com/timedtext?v=${id}&lang=${l}${kind}`);
+  }
+  const results=await Promise.all(urls.map(u=>fetchText(u,null,10000)));
+  for(const raw of results){ const text=parseCaptionText(raw); if(validCaption(text)) return text; }
+  throw new Error("timedtext-empty");
+}
+async function strategyInnertube(id){
+  const body={context:{client:{clientName:"ANDROID",clientVersion:"19.09.37",androidSdkVersion:30,hl:"en",gl:"IN"}},videoId:id};
+  const raw=await fetchText("https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+    {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)},15000);
+  const text=await captionsFromTracks(captionTracksFromPlayer(raw));
+  if(validCaption(text)) return text; throw new Error("innertube-empty");
+}
+async function strategyProxies(id){
+  const targets=[
+    `https://www.youtube.com/api/timedtext?v=${id}&lang=en&fmt=json3`,
+    `https://www.youtube.com/api/timedtext?v=${id}&lang=hi&fmt=json3`,
+    `https://www.youtube.com/watch?v=${id}`,
+  ];
+  const proxies=[
+    u=>"https://api.allorigins.win/raw?url="+encodeURIComponent(u),
+    u=>"https://api.codetabs.com/v1/proxy?quest="+encodeURIComponent(u),
+    u=>"https://corsproxy.io/?url="+encodeURIComponent(u),
+    u=>"https://proxy.cors.sh/"+u,
+  ];
+  const jobs=[];
+  for(const t of targets) for(const px of proxies) jobs.push(fetchText(px(t),null,15000));
+  const results=await Promise.all(jobs);
+  for(const raw of results){
+    if(!raw) continue;
+    const m=raw.match(/"captionTracks":(\[.*?\])/s);
+    if(m){ try{ const text=await captionsFromTracks(JSON.parse(m[1])); if(validCaption(text)) return text; }catch(e){} }
+    const text=parseCaptionText(raw); if(validCaption(text)) return text;
+  }
+  throw new Error("proxy-empty");
+}
+async function strategyInvidious(id){
+  let hosts=["https://yewtu.be","https://inv.nadeko.net","https://invidious.nerdvpn.de","https://invidious.jing.rocks","https://invidious.privacyredirect.com"];
+  try{
+    const raw=await fetchText("https://api.invidious.io/instances.json?sort_by=type,users",null,8000);
+    const list=JSON.parse(raw).filter(x=>x[1]&&x[1].type==="https"&&x[1].api).slice(0,8).map(x=>x[1].uri);
+    hosts=[...new Set([...list,...hosts])];
+  }catch(e){}
+  const jobs=hosts.map(async host=>{
+    const raw=await fetchText(`${host}/api/v1/captions/${id}`,null,12000);
+    if(!raw) throw new Error("inv-empty");
+    if(raw.trim().startsWith("{")){
+      const j=JSON.parse(raw);
+      const caps=(j.captions||[]).sort((a,b)=>((b.language_code||"").startsWith("en")?1:0)-((a.language_code||"").startsWith("en")?1:0));
+      for(const cap of caps.slice(0,3)){
+        if(!cap.url) continue;
+        const file=await fetchText(cap.url.startsWith("http")?cap.url:host+cap.url,null,12000);
+        const text=parseCaptionText(file); if(validCaption(text)) return text;
+      }
+      throw new Error("inv-no-file");
+    }
+    const text=parseCaptionText(raw); if(validCaption(text)) return text; throw new Error("inv-empty");
+  });
+  return Promise.any(jobs);
+}
+async function strategyPiped(id){
+  const apis=["https://pipedapi.kavin.rocks","https://pipedapi.adminforge.de","https://api.piped.yt","https://pipedapi.reallyaweso.me","https://pipedapi.leptons.xyz","https://pipedapi-libre.kavin.rocks"];
+  const jobs=apis.map(async api=>{
+    const raw=await fetchText(`${api}/streams/${id}`,null,12000);
+    const j=JSON.parse(raw);
+    const subs=(j.subtitles||[]).sort((a,b)=>((b.code||"").startsWith("en")?1:0)-((a.code||"").startsWith("en")?1:0));
+    for(const sub of subs.slice(0,3)){
+      if(!sub.url) continue;
+      const file=await fetchText(sub.url,null,12000);
+      const text=parseCaptionText(file); if(validCaption(text)) return text;
+    }
+    throw new Error("piped-empty");
+  });
+  return Promise.any(jobs);
+}
+async function fetchCaptionsRace(id,onProgress){
+  const strategies=[
+    ["YouTube captions",strategyTimedtext],["YouTube player captions",strategyInnertube],
+    ["Caption mirrors",strategyInvidious],["Subtitle mirrors",strategyPiped],["Backup routes",strategyProxies],
+  ];
+  let done=0;
+  const jobs=strategies.map(([name,fn])=>fn(id).then(text=>{ if(onProgress)onProgress(name+" found"); return text; })
+    .catch(e=>{ done++; if(onProgress)onProgress(`Trying captions… (${done}/${strategies.length} routes checked)`); throw e; }));
+  try{ return await Promise.any(jobs); }catch(e){ return ""; }
+}
 async function fetchCaptions() {
   const id = parseVideoId(els.ytUrl.value);
-  if (!id) { setStatus(els.metaStatus, lang === "hi" ? "Pehle sahi YouTube link daalo." : "Paste a valid YouTube link first.", "err"); return; }
+  if (!id) { setStatus(els.metaStatus, "Paste a valid YouTube link first.", "err"); return ""; }
   if (!videoMeta || videoMeta.id !== id) await fetchMeta();
-  setStatus(els.metaStatus, lang === "hi" ? "Captions dhoondh raha hoon..." : "Looking for captions...");
-  const langs = lang === "hi" ? ["hi", "en", "en-IN", "hi-IN"] : ["en", "en-IN", "hi"];
-  const endpoints = [];
-  for (const l of langs) {
-    endpoints.push("https://www.youtube.com/api/timedtext?lang=" + l + "&v=" + id + "&fmt=json3");
-    endpoints.push("https://video.google.com/timedtext?lang=" + l + "&v=" + id);
-  }
-  // Public Invidious instances (CORS-friendly hone par kaam karte hain)
-  for (const host of ["https://yewtu.be", "https://inv.nadeko.net", "https://invidious.nerdvpn.de"]) {
-    endpoints.push(host + "/api/v1/captions/" + id);
-  }
-  for (const url of endpoints) {
-    const raw = await tryFetch(url);
-    if (!raw || raw.length < 40) continue;
-    // Invidious captions list -> pehli caption file laao
-    if (raw.trim().startsWith("{") && raw.includes("captions")) {
-      try {
-        const j = JSON.parse(raw);
-        const cap = (j.captions || []).find((c) => /hi|en/i.test(c.language_code || c.label || "")) || (j.captions || [])[0];
-        if (cap && cap.url) {
-          const base = url.split("/api/")[0];
-          const fileRaw = await tryFetch(cap.url.startsWith("http") ? cap.url : base + cap.url);
-          const text = parseCaptionText(fileRaw);
-          if (text && text.length > 80) return captionsOk(text);
-        }
-      } catch (e) { /* next */ }
-      continue;
-    }
-    const text = parseCaptionText(raw);
-    if (text && text.length > 80) return captionsOk(text);
-  }
-  setStatus(els.metaStatus, lang === "hi"
-    ? "Captions auto nahi mile (YouTube browser se rok deta hai). YouTube par “...” → “Open transcript” se copy karke neeche paste kar do — notes waisa hi banega."
-    : "Captions could not be auto-fetched (YouTube blocks browsers). Copy from YouTube's “Open transcript” and paste below — notes will be just as good.", "err");
+  setStatus(els.metaStatus, "Fetching captions automatically…");
+  const text = await fetchCaptionsRace(id,(m)=>setStatus(els.metaStatus,m));
+  if (validCaption(text)) { captionsOk(text); return text; }
+  setStatus(els.metaStatus, "Auto captions could not be fetched for this video. Open Advanced options below, paste the transcript once, then tap Generate Notes again.", "err");
+  const adv=$("advancedBox"); if(adv) adv.open=true;
+  return "";
 }
 function captionsOk(text) {
   els.transcript.value = text;
   updateStats();
-  setStatus(els.metaStatus, lang === "hi"
-    ? "✓ Captions mil gaye! Ab “Notes banao” dabao."
-    : "✓ Captions found! Now tap “Make notes”.", "ok");
+  setStatus(els.metaStatus, "✓ Captions found. Generating your notes…", "ok");
 }
+
 els.fetchCaptionsBtn.addEventListener("click", fetchCaptions);
 
 /* ---------------- Transcript saaf karna ---------------- */
@@ -699,11 +777,11 @@ els.sampleBtn.addEventListener("click", () => {
 /* ---------------- App shell: sidebar, composer, voice, image, settings ---------------- */
 const shellEls = {
   sidebar: $("sidebar"), sidebarToggle: $("sidebarToggle"), newTaskBtn: $("newTaskBtn"),
-  sideLanguageBtn: $("sideLanguageBtn"), settingsBtn: $("settingsBtn"), topSettingsBtn: $("topSettingsBtn"),
+  settingsBtn: $("settingsBtn"), topSettingsBtn: $("topSettingsBtn"),
   guestBtn: $("guestBtn"), modelPill: $("modelPill"), modelMenu: $("modelMenu"), modelName: $("modelName"),
-  composerInput: $("composerInput"), sendBtn: $("sendBtn"), micBtn: $("micBtn"),
+  composerInput: $("composerInput"), sendBtn: $("generateNotesBtn"), sampleQuickBtn: $("sampleQuickBtn"), progressSteps: $("progressSteps"), micBtn: $("micBtn"),
   imageInput: $("imageInput"), attachmentBar: $("attachmentBar"),
-  composerLangBtn: $("composerLangBtn"), composerStatus: $("composerStatus"),
+  composerStatus: $("composerStatus"),
   settingsModal: $("settingsModal"), settingsClose: $("settingsClose"),
   fontSizeSetting: $("fontSizeSetting"), voiceSetting: $("voiceSetting"),
   modelSetting: $("modelSetting"), clearDataBtn: $("clearDataBtn"),
@@ -722,11 +800,6 @@ document.querySelectorAll("[data-scroll]").forEach((b) => b.addEventListener("cl
   const target = $(b.dataset.scroll);
   if (target) target.scrollIntoView({ behavior: "smooth" });
 }));
-shellEls.sideLanguageBtn.addEventListener("click", () => {
-  shellEls.sidebar.classList.add("expanded");
-  lang = lang === "hi" ? "en" : "hi"; applyLang();
-});
-shellEls.composerLangBtn.addEventListener("click", () => { lang = lang === "hi" ? "en" : "hi"; applyLang(); });
 shellEls.newTaskBtn.addEventListener("click", () => {
   els.ytUrl.value = ""; els.notesTitle.value = ""; els.transcript.value = "";
   shellEls.composerInput.value = ""; videoMeta = null;
@@ -752,54 +825,53 @@ document.querySelectorAll("[data-quick]").forEach((b) => b.addEventListener("cli
   document.querySelectorAll("[data-quick]").forEach((x) => x.classList.remove("active"));
   b.classList.add("active");
   if (b.dataset.quick === "sample") { els.sampleBtn.click(); return; }
-  if (b.dataset.quick === "image") { shellEls.imageInput.click(); return; }
+  
   shellEls.composerInput.focus();
   setComposerStatus(lang === "hi" ? "YouTube link paste karke ↑ dabao." : "Paste a YouTube link and press ↑.");
 }));
 
-/* Composer send: link -> meta+captions, text -> transcript/title */
+/* One-tap flow: paste link -> Generate Notes -> done */
+function setProgress(step){
+  const box=shellEls.progressSteps; if(!box) return;
+  box.classList.remove("hidden");
+  const order=["link","info","captions","notes","done"]; const idx=order.indexOf(step);
+  box.querySelectorAll("li").forEach(li=>{
+    const i=order.indexOf(li.dataset.step);
+    li.classList.toggle("done",i<idx||step==="done");
+    li.classList.toggle("active",i===idx&&step!=="done");
+  });
+}
 async function composerSend() {
   const value = shellEls.composerInput.value.trim();
-  if (!value && !els.transcript.value.trim()) {
-    setComposerStatus(lang === "hi" ? "Link ya topic likho, ya sample dekho." : "Paste a link or topic, or try the sample.");
+  const id = parseVideoId(value);
+  if (!id && els.transcript.value.trim().length < 120) {
+    setComposerStatus("Paste a valid YouTube link, then tap Generate Notes.");
     shellEls.composerInput.focus(); return;
   }
   shellEls.sendBtn.disabled = true;
+  const oldLabel=shellEls.sendBtn.textContent;
+  shellEls.sendBtn.textContent="Generating…";
   try {
-    const id = parseVideoId(value);
     if (id) {
+      const sameVideo = videoMeta && videoMeta.id===id;
       els.ytUrl.value = value;
-      setComposerStatus(lang === "hi" ? "Video mil gaya, captions dhoondh raha hoon…" : "Video found, looking for captions…");
-      await fetchMeta();
-      await fetchCaptions();
-      if (els.transcript.value.trim().length >= 120) {
-        generateNotes();
-        setComposerStatus(lang === "hi" ? "✓ Handbook taiyaar hai." : "✓ Handbook is ready.");
-      } else {
-        setComposerStatus(lang === "hi"
-          ? "Captions nahi mile — neeche transcript paste karo, phir notes banao."
-          : "No captions — paste the transcript below, then make notes.");
-        $("maker").scrollIntoView({ behavior: "smooth" }); els.transcript.focus();
+      setProgress("link"); setComposerStatus("Link received. Starting…");
+      setProgress("info"); await fetchMeta();
+      // Reuse transcript already fetched/pasted for this same video
+      if (!(sameVideo && els.transcript.value.trim().length>=120)) {
+        setProgress("captions"); setComposerStatus("Fetching captions automatically…");
+        const text = await fetchCaptions();
+        if (!validCaption(text)) { setComposerStatus("Auto captions failed for this video. Paste the transcript in Advanced options, then tap Generate Notes again."); return; }
       }
-    } else if (value.length >= 120) {
-      els.transcript.value = value; updateStats(); generateNotes();
-      setComposerStatus(lang === "hi" ? "✓ Handbook taiyaar hai." : "✓ Handbook is ready.");
-    } else if (value) {
-      if (!els.notesTitle.value.trim()) els.notesTitle.value = value;
-      if (els.transcript.value.trim().length >= 120) {
-        generateNotes(); setComposerStatus(lang === "hi" ? "✓ Handbook taiyaar hai." : "✓ Handbook is ready.");
-      } else {
-        setComposerStatus(lang === "hi"
-          ? "Topic mil gaya. Ab transcript ya study image add karo."
-          : "Topic noted. Now add a transcript or study image.");
-        $("maker").scrollIntoView({ behavior: "smooth" }); els.transcript.focus();
-      }
-    } else {
-      generateNotes();
     }
-  } finally { shellEls.sendBtn.disabled = false; }
+    setProgress("notes"); setComposerStatus("Generating your English handbook…");
+    await new Promise(r=>setTimeout(r,30));
+    generateNotes();
+    if (currentNotes) { setProgress("done"); setComposerStatus("✓ Notes ready. Tap PDF download below — unlimited."); }
+  } finally { shellEls.sendBtn.disabled=false; shellEls.sendBtn.textContent=oldLabel; }
 }
 shellEls.sendBtn.addEventListener("click", composerSend);
+if (shellEls.sampleQuickBtn) shellEls.sampleQuickBtn.addEventListener("click",()=>els.sampleBtn.click());
 shellEls.composerInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); composerSend(); }
 });
@@ -877,7 +949,7 @@ shellEls.settingsModal.addEventListener("click", (e) => { if (e.target === shell
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSettings(); });
 function applySettings() {
   const fontSize = localStorage.getItem("padhnotes-font-size") || "16";
-  const voice = localStorage.getItem("padhnotes-voice") || "hi-IN";
+  const voice = localStorage.getItem("padhnotes-voice") || "en-IN";
   shellEls.fontSizeSetting.value = fontSize;
   shellEls.voiceSetting.value = voice;
   document.documentElement.style.setProperty("--font-size", fontSize + "px");
@@ -891,7 +963,7 @@ shellEls.voiceSetting.addEventListener("change", () =>
 shellEls.modelSetting.addEventListener("change", () => applyModel(shellEls.modelSetting.value));
 shellEls.clearDataBtn.addEventListener("click", () => {
   if (!confirm(lang === "hi" ? "Saara saved data saaf kar dun?" : "Clear all saved data?")) return;
-  ["padhnotes-history-v1", "padhnotes-lang", "padhnotes-model", "padhnotes-font-size", "padhnotes-voice"]
+  ["padhnotes-history-v1", "padhnotes-model", "padhnotes-font-size", "padhnotes-voice"]
     .forEach((k) => localStorage.removeItem(k));
   renderHistory(); closeSettings();
   setComposerStatus(lang === "hi" ? "✓ Data saaf ho gaya." : "✓ Data cleared.");

@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="hi-Latn">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>PadhNotes — Start making notes | Apurba Laskar</title>
-<meta name="description" content="PadhNotes by Apurba Laskar: YouTube lecture se unlimited class notes aur handbook-style A4 PDF. Roman Hindi ya English, bina login.">
+<meta name="description" content="PadhNotes by Apurba Laskar: Paste a YouTube link and generate unlimited English class notes and a handbook-style A4 PDF. No login.">
 <meta name="theme-color" content="#f7f3ea">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%2317130e'/%3E%3Cpath d='M28 72V28h24a16 16 0 0 1 0 32H39v12z' fill='%23f5c518'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -17,15 +17,10 @@
   <!-- Left icon rail / expandable sidebar -->
   <aside id="sidebar" class="sidebar no-print" aria-label="PadhNotes navigation">
     <div class="side-top">
-      <button id="sidebarToggle" class="icon-btn logo-btn" type="button" aria-label="Sidebar kholo ya band karo" title="PadhNotes">
+      <button id="sidebarToggle" class="icon-btn logo-btn" type="button" aria-label="Open or close sidebar" title="PadhNotes">
         <span class="logo-mark">P</span><span class="side-label brand-name">PadhNotes</span>
       </button>
       <button id="newTaskBtn" class="side-item primary" type="button"><span class="side-icon">＋</span><span class="side-label">New task</span></button>
-      <button id="sideLanguageBtn" class="side-item" type="button"><span class="side-icon">文A</span><span class="side-label">Language</span></button>
-      <div class="lang-switch side-lang" role="group" aria-label="Language">
-        <button id="langHi" class="active" type="button">Roman Hindi</button>
-        <button id="langEn" type="button">English</button>
-      </div>
       <button class="side-item" type="button" data-scroll="projects"><span class="side-icon">▦</span><span class="side-label">Projects</span></button>
       <button class="side-item" type="button" data-scroll="history"><span class="side-icon">◷</span><span class="side-label">Tasks / History</span></button>
       <button class="side-item" type="button" data-scroll="how"><span class="side-icon">?</span><span class="side-label">Support</span></button>
@@ -60,42 +55,36 @@
       <section class="hero no-print" aria-labelledby="heroTitle">
         <p class="eyebrow">YouTube lecture → Class Notes PDF</p>
         <h1 id="heroTitle">Start making notes</h1>
-        <p class="hero-sub">Link paste karo, study image add karo, ya bolkar topic batao. PadhNotes handbook-style A4 notes PDF bana dega — cover, contents, chapters, tables, formulas aur practice questions ke saath.</p>
-        <div class="hero-pills" aria-label="Quick actions">
-          <button type="button" class="hero-pill active" data-quick="youtube">▶ YouTube link → Class Notes PDF</button>
-          <button type="button" class="hero-pill" data-quick="image">▧ Study image se notes</button>
-          <button type="button" class="hero-pill" data-quick="sample">✎ Sample handbook dekho</button>
-        </div>
+        <p class="hero-sub">Paste only your YouTube lecture link and tap <strong>Generate Notes</strong>. That is all — your English handbook PDF will start generating automatically.</p>
+        <div class="hero-pills"><span class="hero-pill active">▶ YouTube link → Class Notes PDF</span><span class="hero-pill">∞ Unlimited generation</span><span class="hero-pill">English only</span></div>
       </section>
 
-      <!-- Bottom composer -->
-      <section class="composer-card no-print" aria-label="Notes composer">
+      <section class="composer-card no-print" aria-label="Generate notes">
+        <label class="composer-label" for="composerInput">YouTube lecture link</label>
+        <textarea id="composerInput" rows="2" inputmode="url" placeholder="Paste your YouTube link here — https://www.youtube.com/watch?v=..."></textarea>
+        <button id="generateNotesBtn" class="generate-main-btn" type="button">✎ Generate Notes</button>
+        <p id="composerStatus" class="composer-status-main" role="status">Unlimited generation • English notes • No login</p>
+        <ol id="progressSteps" class="progress-steps hidden" aria-live="polite">
+          <li data-step="link">Link received</li><li data-step="info">Video information</li>
+          <li data-step="captions">Fetching captions</li><li data-step="notes">Generating notes</li>
+          <li data-step="done">PDF ready</li>
+        </ol>
         <div id="attachmentBar" class="attachment-bar hidden"></div>
-        <label class="sr-only" for="composerInput">YouTube link ya topic likho</label>
-        <textarea id="composerInput" rows="3" placeholder="YouTube link paste karo, ya poochho — jaise: Ratio and Proportion ke notes banao. Study image bhi add kar sakte ho…"></textarea>
-        <div class="composer-row">
-          <div class="composer-left">
-            <label class="circle-btn" title="Study image add karo" aria-label="Study image add karo">
-              <span>＋</span>
-              <input id="imageInput" type="file" accept="image/*" hidden>
-            </label>
-            <button id="micBtn" class="circle-btn" type="button" title="Bolkar likho" aria-label="Voice input">🎙</button>
-            <button id="composerLangBtn" class="lang-pill" type="button" title="Language badlo">文A <span id="composerLangText">Roman Hindi</span></button>
-          </div>
-          <div class="composer-right">
-            <span id="composerStatus" class="composer-status" role="status"></span>
-            <button id="sendBtn" class="send-btn" type="button" aria-label="Notes banao">↑</button>
-          </div>
+        <div class="composer-advanced-row">
+          <button id="sampleQuickBtn" class="text-btn" type="button">Try sample</button>
+          <label class="text-btn">Add study image<input id="imageInput" type="file" accept="image/*" hidden></label>
+          <button id="micBtn" class="text-btn" type="button">Voice</button>
         </div>
       </section>
 
       <section id="projects" class="quick-grid no-print" aria-label="Projects">
-        <article><span>01</span><h2>Class Notes PDF</h2><p>Lecture transcript se chapter-wise handbook.</p></article>
-        <article><span>02</span><h2>Revision Sheets</h2><p>Formulas, tables aur practice questions ek jagah.</p></article>
-        <article><span>03</span><h2>Study Images</h2><p>Board ya notebook photo se text nikaal kar notes.</p></article>
+        <article><span>01</span><h2>Class Notes PDF</h2><p>Chapter-wise handbook from your lecture.</p></article>
+        <article><span>02</span><h2>Revision Sheets</h2><p>Formulas, tables and practice questions in one place.</p></article>
+        <article><span>03</span><h2>English Notes</h2><p>Clear English notes, ready to revise and print.</p></article>
       </section>
 
       <!-- Workspace: original generator controls + preview -->
+      <details id="advancedBox" class="advanced-box no-print"><summary>Advanced options (only if captions do not load)</summary><p class="muted">Normally you do not need this. Just paste the link above and tap Generate Notes.</p></details>
       <section id="maker" class="maker no-print">
         <div class="panel input-panel">
           <h2><span class="step">1</span> YouTube link</h2>
@@ -103,8 +92,8 @@
             <input id="ytUrl" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=... ya https://youtu.be/...">
           </label>
           <div class="btn-row">
-            <button id="fetchMetaBtn" class="btn btn-primary" type="button">Video ki jaankari laao</button>
-            <button id="fetchCaptionsBtn" class="btn" type="button">Captions laane ki koshish karo</button>
+            <button id="fetchMetaBtn" class="btn btn-primary" type="button">Fetch video info</button>
+            <button id="fetchCaptionsBtn" class="btn" type="button">Try captions again</button>
           </div>
           <p id="metaStatus" class="status" role="status"></p>
           <div id="videoCard" class="video-card hidden">
@@ -112,20 +101,20 @@
             <div><p id="videoTitle" class="video-title"></p><p id="videoAuthor" class="muted"></p><p id="videoIdLine" class="muted small"></p></div>
           </div>
 
-          <h2><span class="step">2</span> Transcript / lecture text</h2>
-          <p class="hint">Captions na milein toh YouTube par video ke neeche “...” → “Open transcript” se text copy karke yahan paste kar do. Study image ka OCR text bhi yahin aayega.</p>
-          <label class="field"><span>Notes ka title</span>
-            <input id="notesTitle" type="text" placeholder="Jaise: Ratio and Proportion — Complete Chapter">
+          <h2><span class="step">2</span> Transcript / lecture text (advanced fallback)</h2>
+          <p class="hint">Only if auto captions fail: on YouTube tap “...” → “Open transcript”, copy the text and paste it here. Then tap Generate Notes again.</p>
+          <label class="field"><span>Notes title</span>
+            <input id="notesTitle" type="text" placeholder="e.g. Ratio and Proportion — Complete Chapter">
           </label>
           <label class="field"><span>Transcript / text</span>
-            <textarea id="transcript" rows="11" placeholder="Yahan lecture ka transcript paste karo..."></textarea>
+            <textarea id="transcript" rows="11" placeholder="Paste lecture transcript here..."></textarea>
           </label>
           <div class="btn-row">
-            <button id="sampleBtn" class="btn" type="button">Sample demo dekho</button>
-            <label class="btn file-btn"><span>.txt / .srt / .vtt file kholo</span>
+            <button id="sampleBtn" class="btn" type="button">Sample demo</button>
+            <label class="btn file-btn"><span>Open .txt / .srt / .vtt file</span>
               <input id="fileInput" type="file" accept=".txt,.srt,.vtt,.md" hidden>
             </label>
-            <button id="clearBtn" class="btn btn-ghost" type="button">Saaf karo</button>
+            <button id="clearBtn" class="btn btn-ghost" type="button">Clear</button>
           </div>
           <p id="textStats" class="muted small"></p>
 
@@ -134,21 +123,21 @@
             <label class="field"><span>Subject</span>
               <select id="subject"><option>Quant</option><option>Reasoning</option><option>English</option><option>General Awareness</option><option>Banking Awareness</option><option>Computer</option><option>General</option></select>
             </label>
-            <label class="field"><span>Notes kitne detail mein?</span>
+            <label class="field"><span>Detail level</span>
               <select id="detail"><option value="short">Short revision notes</option><option value="normal">Normal class notes</option><option value="detailed" selected>Detailed handbook notes</option></select>
             </label>
           </div>
           <fieldset class="style-picker"><legend>Notes style</legend>
-            <label><input type="radio" name="style" value="board" checked> Board-style (sir ke board jaisa)</label>
+            <label><input type="radio" name="style" value="board" checked> Board-style</label>
             <label><input type="radio" name="style" value="clean"> Clean handbook style</label>
           </fieldset>
-          <fieldset class="checks"><legend>Notes mein kya-kya rakhein?</legend>
+          <fieldset class="checks"><legend>Include in notes</legend>
             <label><input type="checkbox" id="incSummary" checked> Summary</label>
             <label><input type="checkbox" id="incFormulas" checked> Formulas / shortcuts</label>
             <label><input type="checkbox" id="incExamples" checked> Examples</label>
             <label><input type="checkbox" id="incQuestions" checked> Practice questions</label>
           </fieldset>
-          <button id="generateBtn" class="btn btn-big" type="button">✎ Handbook notes banao</button>
+          <button id="generateBtn" class="btn btn-big" type="button">✎ Generate Notes</button>
           <p id="genStatus" class="status" role="status"></p>
         </div>
 
@@ -157,35 +146,35 @@
             <div><h2>Handbook preview</h2><p class="muted small">A4 cover • contents • chapters • page numbers</p></div>
             <div class="btn-row">
               <button id="pdfBtn" class="btn btn-primary" type="button" disabled>⬇ PDF download</button>
-              <button id="printBtn" class="btn" type="button" disabled>Print karo</button>
+              <button id="printBtn" class="btn" type="button" disabled>Print</button>
               <button id="copyBtn" class="btn" type="button" disabled>Copy</button>
               <button id="mdBtn" class="btn" type="button" disabled>.md</button>
             </div>
           </div>
           <p id="pdfStatus" class="status" role="status"></p>
           <div id="notesSheet" class="sheet sheet-board">
-            <div class="empty-state"><p class="empty-icon">✎</p><p>Tumhari handbook yahan dikhegi.</p><p class="muted">Upar link paste karke send dabao, ya sample demo dekho.</p></div>
+            <div class="empty-state"><p class="empty-icon">✎</p><p>Your handbook will appear here.</p><p class="muted">Paste a YouTube link above and tap Generate Notes.</p></div>
           </div>
         </div>
       </section>
 
       <section id="history" class="history no-print">
-        <div class="history-head"><h2>Tasks / Saved notes</h2>
-          <button id="clearHistoryBtn" class="btn btn-ghost" type="button">Saari history saaf karo</button></div>
-        <p class="muted">Notes isi phone/browser mein save hote hain. Unlimited — jitne chaaho banao.</p>
+        <div class="history-head"><h2>Saved notes</h2>
+          <button id="clearHistoryBtn" class="btn btn-ghost" type="button">Clear history</button></div>
+        <p class="muted">Notes are saved in this browser. Unlimited — generate as many as you like.</p>
         <div id="historyList" class="history-list"></div>
       </section>
 
       <section id="how" class="how no-print">
-        <h2>Support — kaise kaam karta hai?</h2>
+        <h2>How it works</h2>
         <div class="how-grid">
-          <article><h3>1. Link ya image do</h3><p>YouTube link, transcript, study image ya voice — jo easy lage.</p></article>
-          <article><h3>2. Handbook banta hai</h3><p>Cover, contents, chapters, tables, formulas, diagram aur practice questions.</p></article>
-          <article><h3>3. PDF download</h3><p>A4 PDF unlimited download karo. Login nahi, payment nahi.</p></article>
+          <article><h3>1. Paste the link</h3><p>Only the YouTube lecture link. Nothing else.</p></article>
+          <article><h3>2. Notes generate automatically</h3><p>Cover, contents, chapters, tables, formulas, diagrams and practice questions.</p></article>
+          <article><h3>3. Download the PDF</h3><p>Unlimited A4 PDF downloads. No login, no payment.</p></article>
         </div>
-        <p class="muted small">Dhyaan do: notes apni padhai ke liye banao. Video ka content uske creator ka hai — permission ke bina notes bechna ya baantna sahi nahi hai.</p>
+        <p class="muted small">Note: make notes for your own study. Video content belongs to its creator.</p>
       </section>
-      <footer class="no-print"><p><strong>PadhNotes</strong> — banaya hai <strong>Apurba Laskar</strong> ne, students ke liye. Unlimited, bina login.</p></footer>
+      <footer class="no-print"><p><strong>PadhNotes</strong> — made by <strong>Apurba Laskar</strong> for students. Unlimited, no login.</p></footer>
     </main>
   </div>
 </div>
@@ -193,19 +182,19 @@
 <!-- Settings modal -->
 <div id="settingsModal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
   <div class="modal-card">
-    <div class="modal-head"><h2 id="settingsTitle">Settings</h2><button id="settingsClose" class="round-btn" type="button" aria-label="Band karo">×</button></div>
+    <div class="modal-head"><h2 id="settingsTitle">Settings</h2><button id="settingsClose" class="round-btn" type="button" aria-label="Close">×</button></div>
     <label class="field"><span>Font size</span>
-      <select id="fontSizeSetting"><option value="15">Chhota</option><option value="16" selected>Normal</option><option value="18">Bada</option><option value="20">Bahut bada</option></select>
+      <select id="fontSizeSetting"><option value="15">Small</option><option value="16" selected>Normal</option><option value="18">Large</option><option value="20">Extra large</option></select>
     </label>
     <label class="field"><span>Voice input language</span>
-      <select id="voiceSetting"><option value="hi-IN">Hindi / Roman Hindi (hi-IN)</option><option value="en-IN">English India (en-IN)</option><option value="en-US">English US (en-US)</option></select>
+      <select id="voiceSetting"><option value="en-IN">English India (en-IN)</option><option value="en-US">English US (en-US)</option></select>
     </label>
     <label class="field"><span>Default model</span>
       <select id="modelSetting"><option value="MARK2">PadhNotes MARK2 — Detailed</option><option value="MARK1">PadhNotes MARK1 — Fast short</option></select>
     </label>
     <div class="danger-zone">
-      <h3>Data saaf karo</h3>
-      <p>Saved notes, language aur settings isi browser se hata diye jayenge.</p>
+      <h3>Clear data</h3>
+      <p>Saved notes and settings will be removed from this browser.</p>
       <button id="clearDataBtn" class="btn btn-danger" type="button">Clear all data</button>
     </div>
   </div>
