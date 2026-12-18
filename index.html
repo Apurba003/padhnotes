@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PadhNotes — YouTube Lecture se Notes PDF | Apurba Laskar</title>
+<meta name="description" content="PadhNotes: kisi bhi YouTube lecture ko saaf, structured class notes aur print-ready A4 PDF mein badlo. Roman Hindi ya English, board-style ya clean style. Unlimited, bina login.">
+<meta name="theme-color" content="#0f766e">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%230f766e'/%3E%3Ctext x='50' y='68' font-size='52' text-anchor='middle' fill='white' font-family='Georgia'%3EP%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&family=Inter:wght@400;500;600;700;800&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar no-print">
+  <a class="brand" href="#">
+    <span class="brand-mark">P</span>
+    <span>Padh<strong>Notes</strong><small>YouTube lecture → Notes PDF</small></span>
+  </a>
+  <nav>
+    <a href="#maker" data-i18n="navMaker">Notes banao</a>
+    <a href="#history" data-i18n="navHistory">Mere notes</a>
+    <a href="#how" data-i18n="navHow">Kaise kaam karta hai</a>
+  </nav>
+  <div class="lang-toggle" role="group" aria-label="Language">
+    <button id="langHi" class="active" type="button">Roman Hindi</button>
+    <button id="langEn" type="button">English</button>
+  </div>
+</header>
+
+<main>
+  <section class="hero no-print">
+    <div>
+      <p class="eyebrow" data-i18n="eyebrow">Banking • SSC • Railway • UPSC • Board — sabke liye</p>
+      <h1 data-i18n="heroTitle">Lecture dekho, notes PDF ready pao.</h1>
+      <p class="hero-sub" data-i18n="heroSub">YouTube link daalo, transcript laao, aur ek click mein structured class notes banao — headings, key points, formulas, examples, summary aur revision questions ke saath. Print-ready A4 PDF, bilkul unlimited, bina login.</p>
+      <div class="hero-badges">
+        <span data-i18n="badge1">∞ Unlimited PDF</span>
+        <span data-i18n="badge2">Login nahi chahiye</span>
+        <span data-i18n="badge3">Board-style + Clean style</span>
+        <span data-i18n="badge4">Phone par bhi chalega</span>
+      </div>
+    </div>
+    <div class="hero-card" aria-hidden="true">
+      <div class="hero-card-inner">
+        <p class="hc-title">Ratio &amp; Proportion</p>
+        <p class="hc-line"><b>Formula:</b> a : b = a/b</p>
+        <p class="hc-line">✓ Dono taraf same number se multiply karo, ratio nahi badlega</p>
+        <p class="hc-line"><b>Example:</b> 2 : 3 = 4 : 6 = 6 : 9</p>
+        <p class="hc-line hc-q">Revision: 5 : 7 ko 35 : ? mein badlo</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="maker" class="maker no-print">
+    <div class="panel input-panel">
+      <h2><span class="step">1</span> <span data-i18n="step1">YouTube link daalo</span></h2>
+      <label class="field">
+        <span data-i18n="ytLabel">YouTube video link</span>
+        <input id="ytUrl" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=... ya https://youtu.be/...">
+      </label>
+      <div class="btn-row">
+        <button id="fetchMetaBtn" class="btn btn-primary" type="button" data-i18n="fetchBtn">Video ki jaankari laao</button>
+        <button id="fetchCaptionsBtn" class="btn" type="button" data-i18n="captionsBtn">Captions laane ki koshish karo</button>
+      </div>
+      <p id="metaStatus" class="status" role="status"></p>
+      <div id="videoCard" class="video-card hidden">
+        <img id="videoThumb" alt="Video thumbnail">
+        <div>
+          <p id="videoTitle" class="video-title"></p>
+          <p id="videoAuthor" class="muted"></p>
+          <p id="videoIdLine" class="muted small"></p>
+        </div>
+      </div>
+
+      <h2><span class="step">2</span> <span data-i18n="step2">Transcript / lecture text daalo</span></h2>
+      <p class="hint" data-i18n="transcriptHint">Captions na milein toh YouTube par video ke neeche “...” → “Open transcript” se text copy karke yahan paste kar do. Apne likhe hue points bhi chalenge.</p>
+      <label class="field">
+        <span data-i18n="titleLabel">Notes ka title</span>
+        <input id="notesTitle" type="text" placeholder="Jaise: Ratio and Proportion — Complete Chapter">
+      </label>
+      <label class="field">
+        <span data-i18n="transcriptLabel">Transcript / text</span>
+        <textarea id="transcript" rows="12" placeholder="Yahan lecture ka transcript paste karo..."></textarea>
+      </label>
+      <div class="btn-row">
+        <button id="sampleBtn" class="btn" type="button" data-i18n="sampleBtn">Sample demo dekho</button>
+        <label class="btn file-btn">
+          <span data-i18n="uploadBtn">.txt / .srt / .vtt file kholo</span>
+          <input id="fileInput" type="file" accept=".txt,.srt,.vtt,.md" hidden>
+        </label>
+        <button id="clearBtn" class="btn btn-ghost" type="button" data-i18n="clearBtn">Saaf karo</button>
+      </div>
+      <p id="textStats" class="muted small"></p>
+
+      <h2><span class="step">3</span> <span data-i18n="step3">Style chuno, notes banao</span></h2>
+      <div class="grid2">
+        <label class="field">
+          <span data-i18n="subjectLabel">Subject</span>
+          <select id="subject">
+            <option>Quant</option><option>Reasoning</option><option>English</option>
+            <option>General Awareness</option><option>Banking Awareness</option>
+            <option>Computer</option><option>General</option>
+          </select>
+        </label>
+        <label class="field">
+          <span data-i18n="detailLabel">Notes kitne detail mein?</span>
+          <select id="detail">
+            <option value="short" data-i18n="detailShort">Short revision notes</option>
+            <option value="normal" selected data-i18n="detailNormal">Normal class notes</option>
+            <option value="detailed" data-i18n="detailDetailed">Detailed notes</option>
+          </select>
+        </label>
+      </div>
+      <fieldset class="style-picker">
+        <legend data-i18n="styleLegend">Notes style</legend>
+        <label><input type="radio" name="style" value="board" checked> <span data-i18n="styleBoard">Board-style (sir ke board jaisa)</span></label>
+        <label><input type="radio" name="style" value="clean"> <span data-i18n="styleClean">Clean printed style</span></label>
+      </fieldset>
+      <fieldset class="checks">
+        <legend data-i18n="includeLegend">Notes mein kya-kya rakhein?</legend>
+        <label><input type="checkbox" id="incSummary" checked> <span data-i18n="incSummary">Summary</span></label>
+        <label><input type="checkbox" id="incFormulas" checked> <span data-i18n="incFormulas">Formulas / shortcuts</span></label>
+        <label><input type="checkbox" id="incExamples" checked> <span data-i18n="incExamples">Examples</span></label>
+        <label><input type="checkbox" id="incQuestions" checked> <span data-i18n="incQuestions">Revision questions</span></label>
+      </fieldset>
+      <button id="generateBtn" class="btn btn-big" type="button" data-i18n="generateBtn">✎ Notes banao</button>
+      <p id="genStatus" class="status" role="status"></p>
+    </div>
+
+    <div class="panel preview-panel">
+      <div class="preview-head">
+        <h2 data-i18n="previewTitle">Notes preview (A4)</h2>
+        <div class="btn-row">
+          <button id="pdfBtn" class="btn btn-primary" type="button" disabled data-i18n="pdfBtn">⬇ PDF download</button>
+          <button id="printBtn" class="btn" type="button" disabled data-i18n="printBtn">Print karo</button>
+          <button id="copyBtn" class="btn" type="button" disabled data-i18n="copyBtn">Copy</button>
+          <button id="mdBtn" class="btn" type="button" disabled>.md</button>
+        </div>
+      </div>
+      <p id="pdfStatus" class="status" role="status"></p>
+      <div id="notesSheet" class="sheet sheet-board">
+        <div class="empty-state">
+          <p class="empty-icon">✎</p>
+          <p data-i18n="emptyTitle">Tumhare notes yahan dikhenge.</p>
+          <p class="muted" data-i18n="emptySub">Link + transcript daalo, phir “Notes banao” dabao. Ya pehle sample demo dekh lo.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="history" class="history no-print">
+    <div class="history-head">
+      <h2 data-i18n="historyTitle">Mere saved notes</h2>
+      <button id="clearHistoryBtn" class="btn btn-ghost" type="button" data-i18n="clearHistory">Saari history saaf karo</button>
+    </div>
+    <p class="muted" data-i18n="historyHint">Notes isi phone/browser mein save hote hain. Unlimited — jitne chaaho banao.</p>
+    <div id="historyList" class="history-list"></div>
+  </section>
+
+  <section id="how" class="how no-print">
+    <h2 data-i18n="howTitle">Kaise kaam karta hai?</h2>
+    <div class="how-grid">
+      <article><h3>1. Link daalo</h3><p data-i18n="how1">YouTube link se video ka title aur thumbnail apne aap aa jata hai.</p></article>
+      <article><h3>2. Transcript laao</h3><p data-i18n="how2">Captions laane ki koshish hoti hai. Na milein toh YouTube ke “Open transcript” se copy-paste kar do — 1 minute lagta hai.</p></article>
+      <article><h3>3. Notes + PDF</h3><p data-i18n="how3">Headings, key points, formulas, examples, summary aur revision questions ke saath A4 PDF download karo. Board-style ya clean — jo pasand ho.</p></article>
+    </div>
+    <p class="muted small" data-i18n="fairUse">Dhyaan do: notes apni padhai ke liye banao. Video ka content uske creator ka hai — unki permission ke bina notes bechna ya baantna sahi nahi hai.</p>
+  </section>
+</main>
+
+<footer class="no-print">
+  <p><strong>PadhNotes</strong> — <span data-i18n="footerMade">banaya hai</span> <strong>Apurba Laskar</strong> <span data-i18n="footerFor">ne, students ke liye. Unlimited, bina login.</span></p>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
