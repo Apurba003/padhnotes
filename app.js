@@ -820,9 +820,20 @@ function outlineSections(title) {
   ]});
   return sections;
 }
+
+function clearPreview() {
+  currentNotes = null;
+  if (els.notesSheet) els.notesSheet.innerHTML = '<div class="empty-state"><p class="empty-icon">&#9998;</p><p>Your notes will appear here.</p></div>';
+  const box = document.getElementById("previewBox");
+  if (box) box.classList.add("hidden-box");
+  if (els.quickPdfBar) els.quickPdfBar.classList.add("hidden");
+  [els.pdfBtn, els.openPdfBtn, els.printBtn, els.copyBtn, els.mdBtn].forEach((b) => { if (b) b.disabled = true; });
+  if (els.pdfStatus) els.pdfStatus.textContent = "";
+}
 function generateNotes() {
   /* Kabhi block nahi: short/partial captions se bhi notes, aur kuch na mile
      toh title + description + chapters se outline notes. Hamesha notes milenge. */
+  clearPreview();
   const raw = els.transcript.value.trim();
   const text = cleanTranscript(raw);
   const title = toRoman(els.notesTitle.value.trim() ||
@@ -1208,8 +1219,12 @@ function saveToHistory(notes) {
     style: notes.style, markdown: notes.markdown,
     sections: notes.sections, formulas: notes.formulas, examples: notes.examples,
     summary: notes.summary, questions: notes.questions, include: notes.include,
-    createdAt: notes.createdAt, video: notes.video, wordCount: notes.wordCount, notice: notes.notice, sourceKind: notes.sourceKind };
-  const list = [item, ...loadHistory().filter((x) => x.title !== item.title || x.createdAt !== item.createdAt)];
+    createdAt: notes.createdAt, video: notes.video, wordCount: notes.wordCount, notice: notes.notice, sourceKind: notes.sourceKind,
+    videoId: notes.video && notes.video.id ? notes.video.id : "",
+    contentTitle: notes.title };
+  const list = [item, ...loadHistory().filter((x) =>
+    !(item.videoId && (x.videoId === item.videoId || (x.video && x.video.id === item.videoId))) &&
+    (x.title !== item.title || x.createdAt !== item.createdAt))];
   try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, 200))); }
   catch (e) {
     // Storage full ho toh sabse purane hata kar phir try karo
@@ -1225,7 +1240,7 @@ function renderHistory() {
     return;
   }
   els.historyList.innerHTML = list.map((n) =>
-    '<article class="history-card"><h3>' + esc(n.title) + "</h3>" +
+    '<article class="history-card"><h3>' + esc((n.video && n.video.title) || n.contentTitle || n.title) + "</h3>" +
     "<p>" + esc(n.subject || "") + " • " + new Date(n.createdAt).toLocaleDateString("en-IN",
       { day: "numeric", month: "short", year: "numeric" }) + "</p>" +
     '<div class="btn-row"><button class="btn" data-open="' + esc(n.id) + '">' +
@@ -1235,9 +1250,19 @@ function renderHistory() {
   ).join("");
   els.historyList.querySelectorAll("[data-open]").forEach((b) =>
     b.addEventListener("click", () => {
-      const n = loadHistory().find((x) => x.id === b.dataset.open);
-      if (!n) return;
+      const found = loadHistory().find((x) => x.id === b.dataset.open);
+      if (!found) return;
+      const n = JSON.parse(JSON.stringify(found));
+      // Title/content mismatch guard: video/content title hi sach hai,
+      // purani mixed history ka galat title preview/PDF mein na jaye.
+      const trueTitle = (n.video && n.video.title) || n.contentTitle || n.title;
+      if (trueTitle) n.title = trueTitle;
+      if (n.markdown && n.sections && n.sections.length) n.markdown = ""; // showNotes sections se dobara banayega
+      if (n.html && n.sections && n.sections.length) n.html = "";
+      clearPreview();
       currentNotes = n;
+      videoMeta = n.video || null;
+      els.transcript.value = "";
       els.notesTitle.value = n.title;
       showNotes(n);
     }));
@@ -1358,12 +1383,14 @@ async function composerSend() {
      toh unhi se, kuch na mile toh title/description/chapters se outline notes. */
   const value = shellEls.composerInput.value.trim();
   const id = parseVideoId(value);
+  clearPreview();
   shellEls.sendBtn.disabled = true;
   const oldLabel = shellEls.sendBtn.textContent;
   shellEls.sendBtn.textContent = "Generating…";
   try {
     if (id) {
       const sameVideo = videoMeta && videoMeta.id === id;
+      if (!sameVideo) { els.transcript.value = ""; els.notesTitle.value = ""; videoMeta = null; }
       els.ytUrl.value = value;
       setProgress("link"); setComposerStatus("Link received. Starting…");
       setProgress("info"); await fetchMeta();
