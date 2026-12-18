@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>PadhNotes — Start making notes | Apurba Laskar</title>
-<meta name="description" content="PadhNotes by Apurba Laskar: Paste a YouTube link and generate unlimited English class notes and a handbook-style A4 PDF. No login.">
+<title>PadhNotes — YouTube link to Notes PDF | Apurba Laskar</title>
+<meta name="description" content="PadhNotes by Apurba Laskar: Paste a YouTube link, tap Generate Notes, download unlimited English handbook PDF. No login.">
 <meta name="theme-color" content="#f7f3ea">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%2317130e'/%3E%3Cpath d='M28 72V28h24a16 16 0 0 1 0 32H39v12z' fill='%23f5c518'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -13,201 +13,113 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<div class="app-shell">
-  <!-- Left icon rail / expandable sidebar -->
-  <aside id="sidebar" class="sidebar no-print" aria-label="PadhNotes navigation">
-    <div class="side-top">
-      <button id="sidebarToggle" class="icon-btn logo-btn" type="button" aria-label="Open or close sidebar" title="PadhNotes">
-        <span class="logo-mark">P</span><span class="side-label brand-name">PadhNotes</span>
-      </button>
-      <button id="newTaskBtn" class="side-item primary" type="button"><span class="side-icon">＋</span><span class="side-label">New task</span></button>
-      <button class="side-item" type="button" data-scroll="projects"><span class="side-icon">▦</span><span class="side-label">Projects</span></button>
-      <button class="side-item" type="button" data-scroll="history"><span class="side-icon">◷</span><span class="side-label">Tasks / History</span></button>
-      <button class="side-item" type="button" data-scroll="how"><span class="side-icon">?</span><span class="side-label">Support</span></button>
-    </div>
-    <div class="side-bottom">
-      <button id="settingsBtn" class="side-item" type="button"><span class="side-icon">⚙</span><span class="side-label">Settings</span></button>
-      <button id="guestBtn" class="side-item guest" type="button">
-        <span class="avatar">G</span>
-        <span class="side-label"><strong>Guest</strong><small>Unlimited • No login</small></span>
-      </button>
-    </div>
-  </aside>
+<main class="simple-wrap">
+  <header class="simple-head no-print">
+    <div class="simple-logo">P</div>
+    <h1>PadhNotes</h1>
+    <p>YouTube lecture &rarr; English Notes PDF<br><strong>Unlimited &bull; No login</strong></p>
+  </header>
 
-  <div class="stage-wrap">
-    <header class="app-topbar no-print">
-      <div class="model-wrap">
-        <button id="modelPill" class="model-pill" type="button" aria-haspopup="true" aria-expanded="false">
-          <span class="spark">✦</span><span id="modelName">PadhNotes MARK2</span><span class="chev">⌄</span>
-        </button>
-        <div id="modelMenu" class="model-menu hidden" role="menu">
-          <button type="button" data-model="MARK2"><strong>PadhNotes MARK2</strong><small>Detailed handbook notes</small></button>
-          <button type="button" data-model="MARK1"><strong>PadhNotes MARK1</strong><small>Fast short revision notes</small></button>
-        </div>
+  <section class="simple-card no-print" aria-label="Generate notes">
+    <label for="composerInput">1. Paste your YouTube link</label>
+    <textarea id="composerInput" rows="2" inputmode="url" autocomplete="off" placeholder="https://www.youtube.com/watch?v=..."></textarea>
+    <button id="generateNotesBtn" class="big-btn big-btn-dark" type="button">2. Generate Notes</button>
+    <p id="composerStatus" class="simple-status" role="status">English notes &bull; Unlimited PDF</p>
+    <ol id="progressSteps" class="progress-steps hidden" aria-live="polite">
+      <li data-step="link">Link received</li><li data-step="info">Video information</li>
+      <li data-step="captions">Fetching captions</li><li data-step="notes">Generating notes</li>
+      <li data-step="done">PDF ready</li>
+    </ol>
+    <div id="quickPdfBar" class="quick-pdf-bar hidden">
+      <p class="ready-text">&#10003; Your notes are ready</p>
+      <button id="quickPdfBtn" class="big-btn big-btn-green" type="button">&#11015; PDF Download</button>
+      <button id="quickOpenPdfBtn" class="big-btn big-btn-light" type="button">Open PDF</button>
+      <p class="iphone-tip">iPhone: if download does not start, tap <strong>Open PDF</strong>, then Share &rarr; Save to Files.</p>
+    </div>
+    <button id="sampleQuickBtn" class="sample-link" type="button">Try a sample</button>
+  </section>
+
+  <section id="previewBox" class="preview-box hidden-box">
+    <div class="preview-head no-print">
+      <h2>Your Notes</h2>
+      <div class="btn-row">
+        <button id="pdfBtn" class="btn btn-primary" type="button" disabled>&#11015; PDF Download</button>
+        <button id="openPdfBtn" class="btn" type="button" disabled>Open PDF</button>
       </div>
-      <div class="top-actions">
-        <span class="free-pill">∞ Unlimited PDF</span>
-        <button id="topSettingsBtn" class="round-btn" type="button" aria-label="Settings">⚙</button>
-      </div>
-    </header>
-
-    <main class="stage">
-      <section class="hero no-print" aria-labelledby="heroTitle">
-        <p class="eyebrow">YouTube lecture → Class Notes PDF</p>
-        <h1 id="heroTitle">Start making notes</h1>
-        <p class="hero-sub">Paste only your YouTube lecture link and tap <strong>Generate Notes</strong>. That is all — your English handbook PDF will start generating automatically.</p>
-        <div class="hero-pills"><span class="hero-pill active">▶ YouTube link → Class Notes PDF</span><span class="hero-pill">∞ Unlimited generation</span><span class="hero-pill">English only</span></div>
-      </section>
-
-      <section class="composer-card no-print" aria-label="Generate notes">
-        <label class="composer-label" for="composerInput">YouTube lecture link</label>
-        <textarea id="composerInput" rows="2" inputmode="url" placeholder="Paste your YouTube link here — https://www.youtube.com/watch?v=..."></textarea>
-        <button id="generateNotesBtn" class="generate-main-btn" type="button">✎ Generate Notes</button>
-        <p id="composerStatus" class="composer-status-main" role="status">Unlimited generation • English notes • No login</p>
-        <ol id="progressSteps" class="progress-steps hidden" aria-live="polite">
-          <li data-step="link">Link received</li><li data-step="info">Video information</li>
-          <li data-step="captions">Fetching captions</li><li data-step="notes">Generating notes</li>
-          <li data-step="done">PDF ready</li>
-        </ol>
-        <div id="quickPdfBar" class="quick-pdf-bar hidden">
-          <button id="quickPdfBtn" class="quick-pdf-btn" type="button">⬇ PDF download</button>
-          <button id="quickOpenPdfBtn" class="quick-open-btn" type="button">Open PDF</button>
-          <p>iPhone par download na ho toh <strong>Open PDF</strong> dabao, phir Share → Save to Files.</p>
-        </div>
-        <div id="attachmentBar" class="attachment-bar hidden"></div>
-        <div class="composer-advanced-row">
-          <button id="sampleQuickBtn" class="text-btn" type="button">Try sample</button>
-          <label class="text-btn">Add study image<input id="imageInput" type="file" accept="image/*" hidden></label>
-          <button id="micBtn" class="text-btn" type="button">Voice</button>
-        </div>
-      </section>
-
-      <section id="projects" class="quick-grid no-print" aria-label="Projects">
-        <article><span>01</span><h2>Class Notes PDF</h2><p>Chapter-wise handbook from your lecture.</p></article>
-        <article><span>02</span><h2>Revision Sheets</h2><p>Formulas, tables and practice questions in one place.</p></article>
-        <article><span>03</span><h2>English Notes</h2><p>Clear English notes, ready to revise and print.</p></article>
-      </section>
-
-      <!-- Workspace: original generator controls + preview -->
-      <details id="advancedBox" class="advanced-box no-print"><summary>Advanced options (optional)</summary><p class="muted">You never need this. Paste the link above and tap Generate Notes — notes are always generated, even if captions are short or unavailable.</p></details>
-      <section id="maker" class="maker no-print">
-        <div class="panel input-panel">
-          <h2><span class="step">1</span> YouTube link</h2>
-          <label class="field"><span>YouTube video link</span>
-            <input id="ytUrl" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=... ya https://youtu.be/...">
-          </label>
-          <div class="btn-row">
-            <button id="fetchMetaBtn" class="btn btn-primary" type="button">Fetch video info</button>
-            <button id="fetchCaptionsBtn" class="btn" type="button">Try captions again</button>
-          </div>
-          <p id="metaStatus" class="status" role="status"></p>
-          <div id="videoCard" class="video-card hidden">
-            <img id="videoThumb" alt="Video thumbnail">
-            <div><p id="videoTitle" class="video-title"></p><p id="videoAuthor" class="muted"></p><p id="videoIdLine" class="muted small"></p></div>
-          </div>
-
-          <h2><span class="step">2</span> Transcript / lecture text (advanced fallback)</h2>
-          <p class="hint">Optional: paste your own transcript or points here for fuller notes. Without it, notes are still generated automatically.</p>
-          <label class="field"><span>Notes title</span>
-            <input id="notesTitle" type="text" placeholder="e.g. Ratio and Proportion — Complete Chapter">
-          </label>
-          <label class="field"><span>Transcript / text</span>
-            <textarea id="transcript" rows="11" placeholder="Paste lecture transcript here..."></textarea>
-          </label>
-          <div class="btn-row">
-            <button id="sampleBtn" class="btn" type="button">Sample demo</button>
-            <label class="btn file-btn"><span>Open .txt / .srt / .vtt file</span>
-              <input id="fileInput" type="file" accept=".txt,.srt,.vtt,.md" hidden>
-            </label>
-            <button id="clearBtn" class="btn btn-ghost" type="button">Clear</button>
-          </div>
-          <p id="textStats" class="muted small"></p>
-
-          <h2><span class="step">3</span> Handbook style</h2>
-          <div class="grid2">
-            <label class="field"><span>Subject</span>
-              <select id="subject"><option>Quant</option><option>Reasoning</option><option>English</option><option>General Awareness</option><option>Banking Awareness</option><option>Computer</option><option>General</option></select>
-            </label>
-            <label class="field"><span>Detail level</span>
-              <select id="detail"><option value="short">Short revision notes</option><option value="normal">Normal class notes</option><option value="detailed" selected>Detailed handbook notes</option></select>
-            </label>
-          </div>
-          <fieldset class="style-picker"><legend>Notes style</legend>
-            <label><input type="radio" name="style" value="board" checked> Board-style</label>
-            <label><input type="radio" name="style" value="clean"> Clean handbook style</label>
-          </fieldset>
-          <fieldset class="checks"><legend>Include in notes</legend>
-            <label><input type="checkbox" id="incSummary" checked> Summary</label>
-            <label><input type="checkbox" id="incFormulas" checked> Formulas / shortcuts</label>
-            <label><input type="checkbox" id="incExamples" checked> Examples</label>
-            <label><input type="checkbox" id="incQuestions" checked> Practice questions</label>
-          </fieldset>
-          <button id="generateBtn" class="btn btn-big" type="button">✎ Generate Notes</button>
-          <p id="genStatus" class="status" role="status"></p>
-        </div>
-
-        <div class="panel preview-panel">
-          <div class="preview-head">
-            <div><h2>Handbook preview</h2><p class="muted small">A4 cover • contents • chapters • page numbers</p></div>
-            <div class="btn-row">
-              <button id="pdfBtn" class="btn btn-primary" type="button" disabled>⬇ PDF download</button>
-              <button id="openPdfBtn" class="btn" type="button" disabled>Open PDF</button>
-              <button id="printBtn" class="btn" type="button" disabled>Print</button>
-              <button id="copyBtn" class="btn" type="button" disabled>Copy</button>
-              <button id="mdBtn" class="btn" type="button" disabled>.md</button>
-            </div>
-          </div>
-          <p id="pdfStatus" class="status" role="status"></p>
-          <div id="notesSheet" class="sheet sheet-board">
-            <div class="empty-state"><p class="empty-icon">✎</p><p>Your handbook will appear here.</p><p class="muted">Paste a YouTube link above and tap Generate Notes.</p></div>
-          </div>
-        </div>
-      </section>
-
-      <section id="history" class="history no-print">
-        <div class="history-head"><h2>Saved notes</h2>
-          <button id="clearHistoryBtn" class="btn btn-ghost" type="button">Clear history</button></div>
-        <p class="muted">Notes are saved in this browser. Unlimited — generate as many as you like.</p>
-        <div id="historyList" class="history-list"></div>
-      </section>
-
-      <section id="how" class="how no-print">
-        <h2>How it works</h2>
-        <div class="how-grid">
-          <article><h3>1. Paste the link</h3><p>Only the YouTube lecture link. Nothing else. Notes always generate — full captions, partial captions, or outline notes from the title, description and chapters.</p></article>
-          <article><h3>2. Notes generate automatically</h3><p>Cover, contents, chapters, tables, formulas, diagrams and practice questions.</p></article>
-          <article><h3>3. Download the PDF</h3><p>Unlimited A4 PDF downloads. No login, no payment.</p></article>
-        </div>
-        <p class="muted small">Note: make notes for your own study. Video content belongs to its creator.</p>
-      </section>
-      <footer class="no-print"><p><strong>PadhNotes</strong> — made by <strong>Apurba Laskar</strong> for students. Unlimited, no login.</p></footer>
-    </main>
-  </div>
-</div>
-
-<!-- Settings modal -->
-<div id="settingsModal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
-  <div class="modal-card">
-    <div class="modal-head"><h2 id="settingsTitle">Settings</h2><button id="settingsClose" class="round-btn" type="button" aria-label="Close">×</button></div>
-    <label class="field"><span>Font size</span>
-      <select id="fontSizeSetting"><option value="15">Small</option><option value="16" selected>Normal</option><option value="18">Large</option><option value="20">Extra large</option></select>
-    </label>
-    <label class="field"><span>Voice input language</span>
-      <select id="voiceSetting"><option value="en-IN">English India (en-IN)</option><option value="en-US">English US (en-US)</option></select>
-    </label>
-    <label class="field"><span>Default model</span>
-      <select id="modelSetting"><option value="MARK2">PadhNotes MARK2 — Detailed</option><option value="MARK1">PadhNotes MARK1 — Fast short</option></select>
-    </label>
-    <div class="danger-zone">
-      <h3>Clear data</h3>
-      <p>Saved notes and settings will be removed from this browser.</p>
-      <button id="clearDataBtn" class="btn btn-danger" type="button">Clear all data</button>
     </div>
+    <p id="pdfStatus" class="status no-print" role="status"></p>
+    <div id="notesSheet" class="sheet sheet-board">
+      <div class="empty-state"><p class="empty-icon">&#9998;</p><p>Your notes will appear here.</p></div>
+    </div>
+  </section>
+
+  <details class="history-box no-print">
+    <summary>My saved notes</summary>
+    <div id="historyList" class="history-list"></div>
+    <button id="clearHistoryBtn" class="small-link" type="button">Clear history</button>
+  </details>
+
+  <footer class="no-print"><p><strong>PadhNotes</strong> by <strong>Apurba Laskar</strong></p></footer>
+</main>
+
+<!-- Hidden controls used by the generator (kept out of the simple screen) -->
+<div class="hidden" aria-hidden="true">
+  <input id="ytUrl" type="url">
+  <button id="fetchMetaBtn" type="button"></button>
+  <button id="fetchCaptionsBtn" type="button"></button>
+  <p id="metaStatus"></p>
+  <div id="videoCard" class="hidden"><img id="videoThumb" alt=""><p id="videoTitle"></p><p id="videoAuthor"></p><p id="videoIdLine"></p></div>
+  <input id="notesTitle" type="text">
+  <textarea id="transcript"></textarea>
+  <button id="sampleBtn" type="button"></button>
+  <input id="fileInput" type="file">
+  <button id="clearBtn" type="button"></button>
+  <p id="textStats"></p>
+  <select id="subject"><option>Quant</option><option>Reasoning</option><option>English</option><option>General Awareness</option><option>Banking Awareness</option><option>Computer</option><option selected>General</option></select>
+  <select id="detail"><option value="short">Short</option><option value="normal">Normal</option><option value="detailed" selected>Detailed</option></select>
+  <label><input type="radio" name="style" value="board" checked>Board</label>
+  <label><input type="radio" name="style" value="clean">Clean</label>
+  <label><input type="checkbox" id="incSummary" checked>Summary</label>
+  <label><input type="checkbox" id="incFormulas" checked>Formulas</label>
+  <label><input type="checkbox" id="incExamples" checked>Examples</label>
+  <label><input type="checkbox" id="incQuestions" checked>Questions</label>
+  <button id="generateBtn" type="button"></button>
+  <p id="genStatus"></p>
+  <button id="printBtn" type="button" disabled></button>
+  <button id="copyBtn" type="button" disabled></button>
+  <button id="mdBtn" type="button" disabled></button>
+  <aside id="sidebar"></aside>
+  <button id="sidebarToggle" type="button"></button>
+  <button id="newTaskBtn" type="button"></button>
+  <button id="settingsBtn" type="button"></button>
+  <button id="topSettingsBtn" type="button"></button>
+  <button id="guestBtn" type="button"></button>
+  <div class="model-wrap"><button id="modelPill" type="button"><span id="modelName">PadhNotes MARK2</span></button>
+  <div id="modelMenu" class="hidden"><button type="button" data-model="MARK2"></button><button type="button" data-model="MARK1"></button></div></div>
+  <button id="micBtn" type="button"></button>
+  <input id="imageInput" type="file" accept="image/*">
+  <div id="attachmentBar" class="hidden"></div>
+  <div id="maker"></div>
+  <div id="settingsModal" class="hidden">
+    <button id="settingsClose" type="button"></button>
+    <select id="fontSizeSetting"><option value="16" selected>Normal</option><option value="18">Large</option></select>
+    <select id="voiceSetting"><option value="en-IN" selected>English India</option><option value="en-US">English US</option></select>
+    <select id="modelSetting"><option value="MARK2" selected>MARK2</option><option value="MARK1">MARK1</option></select>
+    <button id="clearDataBtn" type="button"></button>
   </div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="pdf.js"></script>
 <script src="app.js"></script>
+<script>
+  // Show the preview only after notes are generated (keeps first screen simple)
+  (function(){
+    var sheet=document.getElementById('notesSheet'), box=document.getElementById('previewBox');
+    function check(){ if(sheet && !sheet.querySelector('.empty-state')) box.classList.remove('hidden-box'); }
+    new MutationObserver(check).observe(sheet,{childList:true,subtree:true});
+    check();
+  })();
+</script>
 </body>
 </html>

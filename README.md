@@ -42,3 +42,6 @@ options and generate again. Notes generation itself is client-side and unlimited
 ## Deploy (GitHub Pages)
 Upload `index.html`, `styles.css`, `app.js`, `pdf.js`, `README.md` to the repo root,
 then Settings → Pages → Deploy from branch → `main` / `(root)`.
+
+## Simple design
+One screen: paste YouTube link -> Generate Notes -> PDF Download / Open PDF. History is a small link below. English only, unlimited, no login.
