@@ -172,3 +172,5 @@ footer{text-align:center;color:var(--muted);padding:30px 18px 8px}
 .text-btn{border:0;background:transparent;color:var(--muted);font-weight:700;cursor:pointer;font-size:.88rem}
 .advanced-box{max-width:1180px;margin:0 auto 14px;background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px 18px}
 .advanced-box summary{font-weight:800;cursor:pointer}
+
+.source-notice{margin-top:22px;padding:12px 14px;border:1.5px dashed #b45309;border-radius:12px;background:#fffbeb;color:#78350f;font-size:.92rem;line-height:1.55;text-align:left}

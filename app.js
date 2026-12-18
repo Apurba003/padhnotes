@@ -139,13 +139,13 @@ async function fetchMeta() {
       : "Title could not be fetched, but the video ID was found. Type the title yourself.", "err");
   }
   els.videoThumb.src = videoMeta.thumb;
-  els.videoTitle.textContent = videoMeta.title || "(title khud likho)";
+  els.videoTitle.textContent = videoMeta.title || "(type the title)";
   els.videoAuthor.textContent = videoMeta.author ? "Channel: " + videoMeta.author : "";
   els.videoIdLine.textContent = "Video ID: " + id;
   els.videoCard.classList.remove("hidden");
   if (videoMeta.title && !els.notesTitle.value.trim()) els.notesTitle.value = videoMeta.title;
   if (videoMeta.title) setStatus(els.metaStatus,
-    lang === "hi" ? "✓ Video mil gaya. Ab transcript laao." : "✓ Video found. Now add the transcript.", "ok");
+    "✓ Video found. Generating notes…", "ok");
   return videoMeta;
 }
 els.fetchMetaBtn.addEventListener("click", fetchMeta);
@@ -186,7 +186,18 @@ async function tryFetch(url) {
   finally { clearTimeout(timer); }
 }
 
-function validCaption(text){ return text && text.trim().length>200 && text.trim().split(/\s+/).length>35; }
+/* Threshold bahut low: short/partial captions bhi chalenge, kabhi block nahi. */
+function validCaption(text){ return !!(text && text.trim().length>=15 && text.trim().split(/\s+/).filter(Boolean).length>=3); }
+function anyCaption(text){ return !!(text && text.trim().length>=3); }
+let captionBest=""; // race ke dauraan mila sabse lamba partial text
+function isJunkCaption(t){
+  return /verifying your browser|attention required|just a moment|checking your browser|sign in to confirm|are you a robot|captcha|cloudflare|enable javascript|access denied|403 forbidden|endpoint disabled/i.test(t)
+    || /\{[^}]*:[^}]*;[^}]*\}/.test(t.slice(0,600))           // CSS junk
+    || (t.match(/https?:\/\//g)||[]).length > 8;               // link-dump junk
+}
+function recordCaption(text){ const t=(text||"").trim();
+  if(t && !isJunkCaption(t) && t.length>captionBest.length) captionBest=t;
+  return (t && !isJunkCaption(t)) ? t : ""; }
 async function fetchText(url,opts,ms){
   const ctrl=new AbortController(); const timer=setTimeout(()=>ctrl.abort(),ms||12000);
   try{ const r=await fetch(url,{...(opts||{}),signal:ctrl.signal}); if(!r.ok) return ""; return await r.text(); }
@@ -203,11 +214,11 @@ async function captionsFromTracks(tracks){
     if(!tr.baseUrl) continue;
     for(const fmt of ["json3","vtt",""]){
       const raw=await fetchText(tr.baseUrl+(fmt?"&fmt="+fmt:""),null,12000);
-      const text=parseCaptionText(raw); if(validCaption(text)) return text;
+      const text=recordCaption(parseCaptionText(raw)); if(validCaption(text)) return text;
     }
     // English translation of any track
     const raw=await fetchText(tr.baseUrl+"&fmt=json3&tlang=en",null,12000);
-    const text=parseCaptionText(raw); if(validCaption(text)) return text;
+    const text=recordCaption(parseCaptionText(raw)); if(validCaption(text)) return text;
   }
   return "";
 }
@@ -218,7 +229,7 @@ async function strategyTimedtext(id){
     urls.push(`https://video.google.com/timedtext?v=${id}&lang=${l}${kind}`);
   }
   const results=await Promise.all(urls.map(u=>fetchText(u,null,10000)));
-  for(const raw of results){ const text=parseCaptionText(raw); if(validCaption(text)) return text; }
+  for(const raw of results){ const text=recordCaption(parseCaptionText(raw)); if(validCaption(text)) return text; }
   throw new Error("timedtext-empty");
 }
 async function strategyInnertube(id){
@@ -247,12 +258,14 @@ async function strategyProxies(id){
     if(!raw) continue;
     const m=raw.match(/"captionTracks":(\[.*?\])/s);
     if(m){ try{ const text=await captionsFromTracks(JSON.parse(m[1])); if(validCaption(text)) return text; }catch(e){} }
-    const text=parseCaptionText(raw); if(validCaption(text)) return text;
+    if(/^\s*(\{|<\?xml|WEBVTT)/.test(raw) || raw.includes("<text") || raw.includes("-->")){
+      const text=recordCaption(parseCaptionText(raw)); if(validCaption(text)) return text;
+    }
   }
   throw new Error("proxy-empty");
 }
 async function strategyInvidious(id){
-  let hosts=["https://yewtu.be","https://inv.nadeko.net","https://invidious.nerdvpn.de","https://invidious.jing.rocks","https://invidious.privacyredirect.com"];
+  let hosts=["https://yt.chocolatemoo53.com","https://yewtu.be","https://inv.nadeko.net","https://invidious.nerdvpn.de","https://invidious.jing.rocks","https://invidious.privacyredirect.com"];
   try{
     const raw=await fetchText("https://api.invidious.io/instances.json?sort_by=type,users",null,8000);
     const list=JSON.parse(raw).filter(x=>x[1]&&x[1].type==="https"&&x[1].api).slice(0,8).map(x=>x[1].uri);
@@ -263,15 +276,15 @@ async function strategyInvidious(id){
     if(!raw) throw new Error("inv-empty");
     if(raw.trim().startsWith("{")){
       const j=JSON.parse(raw);
-      const caps=(j.captions||[]).sort((a,b)=>((b.language_code||"").startsWith("en")?1:0)-((a.language_code||"").startsWith("en")?1:0));
+      const caps=(j.captions||[]).sort((a,b)=>(((b.languageCode||b.language_code)||"").startsWith("en")?1:0)-(((a.languageCode||a.language_code)||"").startsWith("en")?1:0));
       for(const cap of caps.slice(0,3)){
         if(!cap.url) continue;
         const file=await fetchText(cap.url.startsWith("http")?cap.url:host+cap.url,null,12000);
-        const text=parseCaptionText(file); if(validCaption(text)) return text;
+        const text=recordCaption(parseCaptionText(file)); if(validCaption(text)) return text;
       }
       throw new Error("inv-no-file");
     }
-    const text=parseCaptionText(raw); if(validCaption(text)) return text; throw new Error("inv-empty");
+    const text=recordCaption(parseCaptionText(raw)); if(validCaption(text)) return text; throw new Error("inv-empty");
   });
   return Promise.any(jobs);
 }
@@ -284,31 +297,143 @@ async function strategyPiped(id){
     for(const sub of subs.slice(0,3)){
       if(!sub.url) continue;
       const file=await fetchText(sub.url,null,12000);
-      const text=parseCaptionText(file); if(validCaption(text)) return text;
+      const text=recordCaption(parseCaptionText(file)); if(validCaption(text)) return text;
     }
     throw new Error("piped-empty");
   });
   return Promise.any(jobs);
 }
+async function strategyTranscribeApi(id){
+  // Free no-key transcript API (real lecture par test kiya: full captions mile).
+  // Browser CORS kabhi roke toh baaki routes + outline fallback hai hi.
+  const raw=await fetchText("https://transcribeyoutube.com/api/transcript",
+    {method:"POST",headers:{"Content-Type":"application/json"},
+     body:JSON.stringify({url:"https://www.youtube.com/watch?v="+id,lang:"en"})},30000);
+  if(!raw) throw new Error("transcribe-empty");
+  const j=JSON.parse(raw);
+  if(j.title && videoMeta && videoMeta.id===id && !videoMeta.title) videoMeta.title=j.title;
+  if(j.channel && videoMeta && videoMeta.id===id && !videoMeta.author) videoMeta.author=j.channel;
+  const text=recordCaption((j.transcript||[]).map(x=>x.text||"").join(" "));
+  if(validCaption(text)) return text;
+  throw new Error("transcribe-empty");
+}
+async function strategyTimedtextList(id){
+  const raw=await fetchText(`https://www.youtube.com/api/timedtext?type=list&v=${id}`,null,10000);
+  if(!raw) throw new Error("list-empty");
+  const doc=new DOMParser().parseFromString(raw,"text/xml");
+  const tracks=[...doc.querySelectorAll("track")].map(n=>({
+    lang:n.getAttribute("lang_code")||"", name:n.getAttribute("name")||""}))
+    .sort((a,b)=>(b.lang.startsWith("en")?1:0)-(a.lang.startsWith("en")?1:0));
+  for(const tr of tracks.slice(0,4)){
+    for(const extra of ["",`&name=${encodeURIComponent(tr.name)}`,"&tlang=en"]){
+      const file=await fetchText(`https://www.youtube.com/api/timedtext?v=${id}&lang=${tr.lang}${extra}&fmt=json3`,null,10000);
+      const text=recordCaption(parseCaptionText(file));
+      if(validCaption(text)) return text;
+    }
+  }
+  throw new Error("list-empty");
+}
+/* Video description + chapter timestamps (outline notes ke liye) */
+function parseChaptersFromText(desc){
+  const out=[];
+  for(const line of String(desc||"").split(/\n+/)){
+    const m=line.trim().match(/^(?:\[)?(\d{1,2}:\d{2}(?::\d{2})?)(?:\])?\s*[-–—:.)]*\s+(.{3,90})$/);
+    if(m) out.push({time:m[1],title:m[2].trim()});
+  }
+  return out.slice(0,40);
+}
+function mergeVideoDetails(id,d){
+  if(!d) return;
+  if(!videoMeta || videoMeta.id!==id) videoMeta={id,title:"",author:"",thumb:"https://i.ytimg.com/vi/"+id+"/hqdefault.jpg",url:"https://www.youtube.com/watch?v="+id};
+  if(d.title && !videoMeta.title) videoMeta.title=d.title;
+  if(d.author && !videoMeta.author) videoMeta.author=d.author;
+  if(d.description && (!videoMeta.description || d.description.length>videoMeta.description.length)) videoMeta.description=d.description;
+  if(d.keywords && d.keywords.length) videoMeta.keywords=[...new Set([...(videoMeta.keywords||[]),...d.keywords])].slice(0,30);
+  if(d.duration && !videoMeta.duration) videoMeta.duration=d.duration;
+  const chapters=(d.chapters&&d.chapters.length)?d.chapters:parseChaptersFromText(videoMeta.description);
+  if(chapters.length && !(videoMeta.chapters&&videoMeta.chapters.length)) videoMeta.chapters=chapters;
+}
+async function fetchVideoDetails(id){
+  const jobs=[];
+  // InnerTube player: description, keywords, duration, chapters
+  jobs.push((async()=>{
+    const body={context:{client:{clientName:"ANDROID",clientVersion:"19.09.37",androidSdkVersion:30,hl:"en",gl:"IN"}},videoId:id};
+    const raw=await fetchText("https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+      {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)},15000);
+    const j=JSON.parse(raw); const v=j.videoDetails||{};
+    let chapters=[];
+    const panels=JSON.stringify(j.engagementPanels||[]).match(/"chapterRenderer":\{"title":\{"simpleText":"([^"]+)"\},"timeRangeStartMillis":(\d+)/g)||[];
+    chapters=panels.map(x=>{const m=x.match(/"simpleText":"([^"]+)".*?(\d+)$/);if(!m)return null;
+      const sec=Math.round(+m[2]/1000);const mm=String(Math.floor(sec/60)).padStart(2,"0"),ss=String(sec%60).padStart(2,"0");
+      return {time:mm+":"+ss,title:m[1]};}).filter(Boolean);
+    mergeVideoDetails(id,{title:v.title,author:v.author,description:v.shortDescription,
+      keywords:v.keywords||[],duration:v.lengthSeconds?Math.round(v.lengthSeconds/60)+" min":"",chapters});
+  })().catch(()=>{}));
+  // Piped mirrors: description + chapters
+  for(const api of ["https://pipedapi.kavin.rocks","https://pipedapi.adminforge.de","https://api.piped.yt","https://pipedapi.reallyaweso.me"]){
+    jobs.push((async()=>{
+      const j=JSON.parse(await fetchText(`${api}/streams/${id}`,null,12000));
+      mergeVideoDetails(id,{title:j.title,author:j.uploader,description:j.description,
+        duration:j.duration?Math.round(j.duration/60)+" min":"",
+        chapters:(j.chapters||[]).map(c=>({time:String(Math.floor((c.start||0)/60)).padStart(2,"0")+":"+String((c.start||0)%60).padStart(2,"0"),title:c.title}))});
+    })().catch(()=>{}));
+  }
+  // Invidious mirrors: description + keywords
+  for(const host of ["https://yt.chocolatemoo53.com","https://yewtu.be","https://inv.nadeko.net","https://invidious.nerdvpn.de","https://invidious.privacyredirect.com"]){
+    jobs.push((async()=>{
+      const j=JSON.parse(await fetchText(`${host}/api/v1/videos/${id}`,null,12000));
+      mergeVideoDetails(id,{title:j.title,author:j.author,description:j.description,
+        keywords:j.keywords||[],duration:j.lengthSeconds?Math.round(j.lengthSeconds/60)+" min":""});
+    })().catch(()=>{}));
+  }
+  // Watch page via backup routes: shortDescription nikaalo
+  for(const px of [u=>"https://api.allorigins.win/raw?url="+encodeURIComponent(u),
+                   u=>"https://api.codetabs.com/v1/proxy?quest="+encodeURIComponent(u)]){
+    jobs.push((async()=>{
+      const raw=await fetchText(px("https://www.youtube.com/watch?v="+id),null,15000);
+      const m=raw&&raw.match(/"shortDescription":"((?:\\.|[^"\\])*)"/);
+      if(m) mergeVideoDetails(id,{description:JSON.parse('"'+m[1]+'"')});
+      const km=raw&&raw.match(/"keywords":\[([^\]]*)\]/);
+      if(km) mergeVideoDetails(id,{keywords:JSON.parse("["+km[1]+"]")});
+    })().catch(()=>{}));
+  }
+  await Promise.race([Promise.allSettled(jobs),new Promise(r=>setTimeout(r,16000))]);
+  return videoMeta;
+}
 async function fetchCaptionsRace(id,onProgress){
   const strategies=[
-    ["YouTube captions",strategyTimedtext],["YouTube player captions",strategyInnertube],
+    ["Transcript service",strategyTranscribeApi],
+    ["YouTube captions",strategyTimedtext],["Caption track list",strategyTimedtextList],
+    ["YouTube player captions",strategyInnertube],
     ["Caption mirrors",strategyInvidious],["Subtitle mirrors",strategyPiped],["Backup routes",strategyProxies],
   ];
+  captionBest="";
   let done=0;
-  const jobs=strategies.map(([name,fn])=>fn(id).then(text=>{ if(onProgress)onProgress(name+" found"); return text; })
-    .catch(e=>{ done++; if(onProgress)onProgress(`Trying captions… (${done}/${strategies.length} routes checked)`); throw e; }));
-  try{ return await Promise.any(jobs); }catch(e){ return ""; }
+  return await new Promise((resolve)=>{
+    let settled=false;
+    const finish=(text)=>{ if(!settled){ settled=true; resolve(text||captionBest||""); } };
+    // Zyada se zyada itna wait; uske baad jo mila (partial bhi) usi se notes banenge
+    const cap=setTimeout(()=>finish(captionBest),22000);
+    const jobs=strategies.map(([name,fn])=>fn(id).then(text=>{
+        recordCaption(text);
+        if(text && text.trim().length>=1200){ clearTimeout(cap); if(onProgress)onProgress(name+" found"); finish(text); }
+        return text;
+      }).catch(e=>{ done++; if(onProgress)onProgress(`Trying captions… (${done}/${strategies.length} routes checked)`); return ""; }));
+    Promise.allSettled(jobs).then(()=>{ clearTimeout(cap); finish(captionBest); });
+  });
 }
 async function fetchCaptions() {
   const id = parseVideoId(els.ytUrl.value);
   if (!id) { setStatus(els.metaStatus, "Paste a valid YouTube link first.", "err"); return ""; }
   if (!videoMeta || videoMeta.id !== id) await fetchMeta();
   setStatus(els.metaStatus, "Fetching captions automatically…");
-  const text = await fetchCaptionsRace(id,(m)=>setStatus(els.metaStatus,m));
-  if (validCaption(text)) { captionsOk(text); return text; }
-  setStatus(els.metaStatus, "Auto captions could not be fetched for this video. Open Advanced options below, paste the transcript once, then tap Generate Notes again.", "err");
-  const adv=$("advancedBox"); if(adv) adv.open=true;
+  const [text] = await Promise.all([
+    fetchCaptionsRace(id,(m)=>setStatus(els.metaStatus,m)),
+    fetchVideoDetails(id),
+  ]);
+  if (anyCaption(text)) { captionsOk(text); return text; }
+  // Captions na milein toh bhi koi block nahi: outline notes banenge
+  setStatus(els.metaStatus, "Captions were not available, so outline notes will be made from the video title, description and chapters.", "ok");
   return "";
 }
 function captionsOk(text) {
@@ -324,6 +449,7 @@ function cleanTranscript(raw) {
   let s = String(raw || "");
   s = s.replace(/^\uFEFF/, "");
   s = s.replace(/^WEBVTT.*$/gm, "");
+  s = s.replace(/^(Kind|Language):.*$/gm, "");
   s = s.replace(/^\d+\s*$/gm, "");                                   // SRT numbers
   s = s.replace(/\d{1,2}:\d{2}(:\d{2})?([.,]\d+)?\s*-->\s*\d{1,2}:\d{2}(:\d{2})?([.,]\d+)?/g, " ");
   s = s.replace(/\[\d{1,2}:\d{2}(:\d{2})?\]/g, " ");                 // [12:34]
@@ -334,8 +460,14 @@ function cleanTranscript(raw) {
   // Auto-captions ki dohraai hui lines hatao
   const lines = s.split(/\n+/).map((x) => x.trim()).filter(Boolean);
   const dedup = [];
-  for (const line of lines) {
-    if (!dedup.length || dedup[dedup.length - 1].toLowerCase() !== line.toLowerCase()) dedup.push(line);
+  for (let line of lines) {
+    const prev = dedup[dedup.length - 1];
+    if (prev && line.toLowerCase() === prev.toLowerCase()) continue;
+    if (prev && line.toLowerCase().startsWith(prev.toLowerCase() + " ")) {
+      line = line.slice(prev.length).trim();   // rolling caption: sirf naye shabd
+      if (!line) continue;
+    }
+    dedup.push(line);
   }
   s = dedup.join(" ");
   s = s.replace(/\s+/g, " ").trim();
@@ -346,7 +478,7 @@ function splitSentences(text) {
     .replace(/([.!?।])\s+/g, "$1\n")
     .split(/\n+/)
     .map((x) => x.trim())
-    .filter((x) => x.length > 12);
+    .filter((x) => x.length > 2);
   // Bina full-stop wale lambe transcript ko shabdon se todo
   const out = [];
   for (const p of parts) {
@@ -354,7 +486,7 @@ function splitSentences(text) {
     if (words.length <= 45) { out.push(p); continue; }
     for (let i = 0; i < words.length; i += 32) {
       const chunk = words.slice(i, i + 32).join(" ");
-      if (chunk.length > 12) out.push(chunk);
+      if (chunk.length > 2) out.push(chunk);
     }
   }
   return out;
@@ -425,81 +557,135 @@ function headingFor(chunk, freq, index) {
   return t("docPart") + " " + (index + 1);
 }
 function tidySentence(s) {
-  let x = s.replace(/\s+/g, " ").trim();
+  let x = String(s||"").replace(/\s+/g, " ").trim();
+  if(!x) return "";
   x = x.charAt(0).toUpperCase() + x.slice(1);
   if (!/[.!?।]$/.test(x)) x += ".";
   return x;
 }
-function generateNotes() {
-  const raw = els.transcript.value.trim();
-  if (raw.length < 120) {
-    setStatus(els.genStatus, lang === "hi"
-      ? "Transcript bahut chhota hai bhai — kam se kam kuch paragraphs daalo, ya sample demo dekho."
-      : "Transcript is too short — add at least a few paragraphs, or try the sample demo.", "err");
-    return;
-  }
-  const text = cleanTranscript(raw);
-  const sentences = splitSentences(text);
-  if (sentences.length < 4) {
-    setStatus(els.genStatus, lang === "hi" ? "Text se sentences nahi bane. Thoda aur text daalo." : "Could not split the text into sentences. Add more text.", "err");
-    return;
-  }
-  const detail = els.detail.value;
-  const perSection = detail === "short" ? 14 : detail === "detailed" ? 7 : 10;
-  const pointsPerSection = detail === "short" ? 4 : detail === "detailed" ? 9 : 6;
-  const freq = wordFreq(sentences);
-
+function outlineSections(title) {
+  const meta = videoMeta || {};
   const sections = [];
-  for (let i = 0; i < sentences.length; i += perSection) {
-    const chunk = sentences.slice(i, i + perSection);
-    const ranked = chunk.map((s, j) => ({ s, j, score: scoreSentence(s, freq) }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, pointsPerSection)
-      .sort((a, b) => a.j - b.j);
-    sections.push({ heading: headingFor(chunk, freq, sections.length),
-      points: ranked.map((r) => tidySentence(r.s)) });
-  }
-  const formulas = [...new Set(sentences.filter((s) => FORMULA_RE.test(s)).map(tidySentence))].slice(0, 14);
-  const examples = [...new Set(sentences.filter((s) => EXAMPLE_RE.test(s)).map(tidySentence))].slice(0, 10);
-  const summaryCount = detail === "short" ? 4 : detail === "detailed" ? 9 : 6;
-  const summary = sentences.map((s, j) => ({ s, j, score: scoreSentence(s, freq) }))
-    .sort((a, b) => b.score - a.score).slice(0, summaryCount)
-    .sort((a, b) => a.j - b.j).map((r) => tidySentence(r.s));
+  const descLines = String(meta.description || "").split(/\n+/)
+    .map((x) => x.trim())
+    .filter((x) => x.length > 25 && !/https?:\/\//.test(x) && !/^#/.test(x));
+  const descSentences = splitSentences(cleanTranscript(descLines.join(" "))).slice(0, 8);
+  const overview = [];
+  overview.push("Lecture: " + title + (meta.author ? " by " + meta.author : "") +
+    (meta.duration ? " (" + meta.duration + ")" : "") + ".");
+  for (const d of descSentences) overview.push(tidySentence(d));
+  if (overview.length === 1) overview.push("Watch the lecture once fully, then revise topic by topic using the checklist below.");
+  sections.push({ heading: "Lecture Overview", points: overview });
 
-  const questions = [];
+  const chapters = (meta.chapters && meta.chapters.length) ? meta.chapters
+    : parseChaptersFromText(meta.description || "");
+  for (let i = 0; i < chapters.length; i += 8) {
+    sections.push({
+      heading: chapters.length > 8 ? "Lecture Chapters " + (Math.floor(i / 8) + 1) : "Lecture Chapters (Timestamps)",
+      points: chapters.slice(i, i + 8).map((c) =>
+        c.time + " — " + c.title + ": watch this part and note the rule, formula and one example."),
+    });
+  }
+  const topics = [...new Set([...(meta.keywords || []),
+    ...title.split(/[^A-Za-z0-9]+/).filter((w) => w.length > 3 && !STOP.has(w.toLowerCase()))])].slice(0, 10);
+  if (topics.length) {
+    sections.push({ heading: "Key Topics to Revise", points: topics.map((topic) =>
+      topic + ": write its definition in your own words, the main rule or formula, and solve one example.") });
+  }
+  sections.push({ heading: "Study Checklist", points: [
+    "Watch the full lecture once without pausing, only to understand the flow.",
+    "Watch again topic by topic and add your own points under each heading above.",
+    "Write every formula and shortcut on one page and revise it daily.",
+    "Solve practice questions notes-closed, then check your mistakes.",
+    "Revise these notes after 1 day, 3 days and 7 days.",
+  ]});
+  return sections;
+}
+function generateNotes() {
+  /* Kabhi block nahi: short/partial captions se bhi notes, aur kuch na mile
+     toh title + description + chapters se outline notes. Hamesha notes milenge. */
+  const raw = els.transcript.value.trim();
+  const text = cleanTranscript(raw);
+  const title = els.notesTitle.value.trim() ||
+    (videoMeta && videoMeta.title) || "My Class Notes";
+  const detail = els.detail.value;
+  const sentences = text ? splitSentences(text) : [];
+  let sections = [], formulas = [], examples = [], summary = [], questions = [];
+  let notice = "", sourceKind = "captions";
+
+  if (sentences.length) {
+    const perSection = detail === "short" ? 14 : detail === "detailed" ? 7 : 10;
+    const pointsPerSection = detail === "short" ? 4 : detail === "detailed" ? 9 : 6;
+    const freq = wordFreq(sentences);
+    for (let i = 0; i < sentences.length; i += perSection) {
+      const chunk = sentences.slice(i, i + perSection);
+      const ranked = chunk.map((x, j) => ({ s: x, j, score: scoreSentence(x, freq) }))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, Math.min(pointsPerSection, chunk.length))
+        .sort((a, b) => a.j - b.j);
+      sections.push({ heading: headingFor(chunk, freq, sections.length),
+        points: ranked.map((r) => tidySentence(r.s)).filter(Boolean) });
+    }
+    formulas = [...new Set(sentences.filter((x) => FORMULA_RE.test(x)).map(tidySentence))].filter(Boolean).slice(0, 14);
+    examples = [...new Set(sentences.filter((x) => EXAMPLE_RE.test(x)).map(tidySentence))].filter(Boolean).slice(0, 10);
+    const summaryCount = detail === "short" ? 4 : detail === "detailed" ? 9 : 6;
+    summary = sentences.map((x, j) => ({ s: x, j, score: scoreSentence(x, freq) }))
+      .sort((a, b) => b.score - a.score).slice(0, Math.min(summaryCount, sentences.length))
+      .sort((a, b) => a.j - b.j).map((r) => tidySentence(r.s)).filter(Boolean);
+    if (text.length < 800) {
+      sourceKind = "partial-captions";
+      notice = "Note: These notes were made from the captions available for this video (partial captions). " +
+        "Watch the lecture and add your own points to complete them.";
+      // Partial captions ke saath outline checklist bhi jod do, notes poore lagein
+      const extra = outlineSections(title).filter((sec) => sec.heading !== "Lecture Overview");
+      sections = sections.concat(extra);
+    }
+  } else {
+    sourceKind = "outline";
+    sections = outlineSections(title);
+    summary = sections[0].points.slice(0, 6);
+    notice = "Note: Full captions were not available for this video, so these are outline notes made from " +
+      "the video title, description and chapter timestamps. Watch the lecture and add your own points under each heading.";
+  }
+  if (!sections.length || !sections[0].points.length) {
+    sections = outlineSections(title); sourceKind = "outline";
+    if (!notice) notice = "Note: These are outline notes. Watch the lecture and add your own points under each heading.";
+  }
+
   for (const sec of sections.slice(0, 8)) {
-    questions.push(lang === "hi"
-      ? sec.heading.replace(/ • /g, ", ") + " — is topic ke main points apne shabdon mein samjhao."
-      : "Explain the main points of " + sec.heading.replace(/ • /g, ", ") + " in your own words.");
+    questions.push("Explain the main points of " + sec.heading.replace(/ • /g, ", ") + " in your own words.");
   }
   for (const f of formulas.slice(0, 4)) {
-    questions.push(lang === "hi"
-      ? "Is formula ko ek apne example se solve karke dikhao: " + f
-      : "Solve one example of your own using: " + f);
+    questions.push("Solve one example of your own using: " + f);
   }
-  const definitions = sentences.filter((s) => /(kehte hain|kaha jata hai|is called|means|matlab hota)/i.test(s)).slice(0, 4);
+  const definitions = sentences.filter((x) => /(is called|means|definition)/i.test(x)).slice(0, 4);
   for (const d of definitions) {
-    questions.push((lang === "hi" ? "Definition yaad karo aur bina dekhe likho: " : "Recall and write without looking: ") + tidySentence(d));
+    questions.push("Recall and write without looking: " + tidySentence(d));
+  }
+  if (questions.length < 3) {
+    questions.push("What is the main idea of " + title + "? Explain it in 5 lines.");
+    questions.push("Write all formulas and shortcuts from this lecture on one page.");
+    questions.push("Solve 10 practice questions from this topic notes-closed and note your mistakes.");
   }
 
-  const title = els.notesTitle.value.trim() ||
-    (videoMeta && videoMeta.title) || (lang === "hi" ? "Mere Class Notes" : "My Class Notes");
-  const style = document.querySelector('input[name="style"]:checked').value;
+  const styleEl = document.querySelector('input[name="style"]:checked');
   const include = {
     summary: $("incSummary").checked, formulas: $("incFormulas").checked,
     examples: $("incExamples").checked, questions: $("incQuestions").checked,
   };
-  const notes = { title, subject: els.subject.value, style, sections, formulas, examples,
-    summary, questions, include, video: videoMeta, lang,
-    createdAt: new Date().toISOString(), wordCount: text.split(/\s+/).length };
+  const notes = { title, subject: els.subject.value, style: styleEl ? styleEl.value : "board",
+    sections, formulas, examples, summary, questions, include, video: videoMeta, lang,
+    notice, sourceKind, createdAt: new Date().toISOString(),
+    wordCount: text ? text.split(/\s+/).length : 0 };
   notes.html = renderNotesHtml(notes);
   notes.markdown = renderNotesMarkdown(notes);
   currentNotes = notes;
   showNotes(notes);
   saveToHistory(notes);
-  setStatus(els.genStatus, lang === "hi"
-    ? "✓ Notes taiyaar hain! PDF download karo ya print karo."
+  setStatus(els.genStatus, sourceKind === "outline"
+    ? "✓ Outline notes are ready! Download the PDF or print."
     : "✓ Notes are ready! Download the PDF or print.", "ok");
+  return notes;
 }
 els.generateBtn.addEventListener("click", generateNotes);
 
@@ -523,7 +709,7 @@ function conceptDiagram(n) {
   return '<figure class="diagram-box"><svg viewBox="0 0 640 170" role="img" aria-label="Concept map diagram">' +
     '<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0 0 L7 3 L0 6 Z" fill="#1c1913"/></marker></defs>' +
     '<text x="320" y="30" text-anchor="middle" font-family="Georgia,serif" font-size="20" font-weight="700">Concept Map</text>' + boxes + '</svg>' +
-    '<figcaption>Chapter ke main ideas ek nazar mein — pehle concept, phir formula, phir practice.</figcaption></figure>';
+    '<figcaption>The main ideas of this chapter at a glance — concept first, then formula, then practice.</figcaption></figure>';
 }
 function renderNotesHtml(n) {
   const date = new Date(n.createdAt).toLocaleDateString("en-IN",
@@ -542,7 +728,8 @@ function renderNotesHtml(n) {
     '<p class="cover-meta"><strong>' + esc(n.subject) + '</strong> • ' + esc(date) +
     (n.video && n.video.author ? '<br>Source: ' + esc(n.video.author) : "") +
     (n.video && n.video.url ? '<br>' + esc(n.video.url) : "") + '</p>' +
-    '<p class="cover-credit">Apurba Laskar<span>PadhNotes • Unlimited notes PDF • Bina login</span></p>';
+    '<p class="cover-credit">Apurba Laskar<span>PadhNotes • Unlimited notes PDF • No login</span></p>' +
+    (n.notice ? '<p class="source-notice">' + esc(n.notice) + '</p>' : '');
   h += handbookPage(n, page++, total, cover, "cover-page");
 
   // Table of contents
@@ -563,7 +750,7 @@ function renderNotesHtml(n) {
     body += '</ul>';
     const rows = sec.points.slice(0, 4).map((point, j) =>
       '<tr><td>' + (j + 1) + '</td><td>' + esc(point) + '</td><td>☐</td></tr>').join("");
-    body += '<h3>Quick Revision Table</h3><table class="key-table"><thead><tr><th>#</th><th>Yaad karne wala point</th><th>Done</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    body += '<h3>Quick Revision Table</h3><table class="key-table"><thead><tr><th>#</th><th>Point to remember</th><th>Done</th></tr></thead><tbody>' + rows + '</tbody></table>';
     if (i === 0) body += conceptDiagram(n);
     h += handbookPage(n, page++, total, body, "chapter-page");
   });
@@ -592,7 +779,7 @@ function renderNotesHtml(n) {
   // Practice questions
   if (hasPractice) {
     let body = '<p class="chapter-no">Appendix B</p><h2>Practice Questions</h2>' +
-      '<p>Notes band karke khud try karo. Jo atke, us chapter ko dobara padho.</p><div class="q-box"><ol>';
+      '<p>Close the notes and try yourself. Re-read the chapter where you get stuck.</p><div class="q-box"><ol>';
     for (const q of n.questions) body += '<li>' + esc(q) + '</li>';
     body += '</ol></div><p class="credit">' + t("docMadeWith") + '</p>';
     h += handbookPage(n, page++, total, body, "appendix-page");
@@ -603,6 +790,7 @@ function renderNotesHtml(n) {
 function renderNotesMarkdown(n) {
   let m = "# " + n.title + "\n\n" + n.subject + " • " + new Date(n.createdAt).toLocaleDateString("en-IN") + "\n";
   if (n.video && n.video.url) m += t("docSource") + ": " + n.video.url + "\n";
+  if (n.notice) m += "\n> " + n.notice + "\n";
   n.sections.forEach((sec, i) => {
     m += "\n## " + (i + 1) + ". " + sec.heading + "\n";
     for (const p of sec.points) m += "- " + p + "\n";
@@ -696,7 +884,7 @@ function loadHistory() {
 function saveToHistory(notes) {
   const item = { id: Date.now().toString(36), title: notes.title, subject: notes.subject,
     style: notes.style, html: notes.html, markdown: notes.markdown,
-    createdAt: notes.createdAt, video: notes.video, wordCount: notes.wordCount };
+    createdAt: notes.createdAt, video: notes.video, wordCount: notes.wordCount, notice: notes.notice, sourceKind: notes.sourceKind };
   const list = [item, ...loadHistory().filter((x) => x.title !== item.title || x.createdAt !== item.createdAt)];
   try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, 200))); }
   catch (e) {
@@ -842,33 +1030,41 @@ function setProgress(step){
   });
 }
 async function composerSend() {
+  /* Link + tap = notes hamesha. Captions milein toh unse, short/partial milein
+     toh unhi se, kuch na mile toh title/description/chapters se outline notes. */
   const value = shellEls.composerInput.value.trim();
   const id = parseVideoId(value);
-  if (!id && els.transcript.value.trim().length < 120) {
-    setComposerStatus("Paste a valid YouTube link, then tap Generate Notes.");
-    shellEls.composerInput.focus(); return;
-  }
   shellEls.sendBtn.disabled = true;
-  const oldLabel=shellEls.sendBtn.textContent;
-  shellEls.sendBtn.textContent="Generating…";
+  const oldLabel = shellEls.sendBtn.textContent;
+  shellEls.sendBtn.textContent = "Generating…";
   try {
     if (id) {
-      const sameVideo = videoMeta && videoMeta.id===id;
+      const sameVideo = videoMeta && videoMeta.id === id;
       els.ytUrl.value = value;
       setProgress("link"); setComposerStatus("Link received. Starting…");
       setProgress("info"); await fetchMeta();
-      // Reuse transcript already fetched/pasted for this same video
-      if (!(sameVideo && els.transcript.value.trim().length>=120)) {
+      if (!(sameVideo && anyCaption(els.transcript.value))) {
         setProgress("captions"); setComposerStatus("Fetching captions automatically…");
         const text = await fetchCaptions();
-        if (!validCaption(text)) { setComposerStatus("Auto captions failed for this video. Paste the transcript in Advanced options, then tap Generate Notes again."); return; }
+        if (!anyCaption(text)) els.transcript.value = ""; // outline notes banenge, block nahi
       }
+    } else if (value && !anyCaption(els.transcript.value)) {
+      // Link ki jagah topic/text likha hai toh usi se notes
+      if (!els.notesTitle.value.trim()) els.notesTitle.value = value.slice(0, 90);
+      els.transcript.value = value;
     }
     setProgress("notes"); setComposerStatus("Generating your English handbook…");
-    await new Promise(r=>setTimeout(r,30));
-    generateNotes();
-    if (currentNotes) { setProgress("done"); setComposerStatus("✓ Notes ready. Tap PDF download below — unlimited."); }
-  } finally { shellEls.sendBtn.disabled=false; shellEls.sendBtn.textContent=oldLabel; }
+    await new Promise((r) => setTimeout(r, 30));
+    const notes = generateNotes();
+    setProgress("done");
+    setComposerStatus(notes && notes.sourceKind === "outline"
+      ? "✓ Outline notes ready (captions were not available for this video). Tap PDF download below — unlimited."
+      : "✓ Notes ready. Tap PDF download below — unlimited.");
+  } catch (e) {
+    // Kuch bhi ho jaye, notes toh milenge hi
+    try { generateNotes(); setProgress("done"); setComposerStatus("✓ Notes ready. Tap PDF download below — unlimited."); }
+    catch (e2) { setComposerStatus("Tap Generate Notes again."); }
+  } finally { shellEls.sendBtn.disabled = false; shellEls.sendBtn.textContent = oldLabel; }
 }
 shellEls.sendBtn.addEventListener("click", composerSend);
 if (shellEls.sampleQuickBtn) shellEls.sampleQuickBtn.addEventListener("click",()=>els.sampleBtn.click());
@@ -898,7 +1094,7 @@ shellEls.imageInput.addEventListener("change", async () => {
     await loadScriptOnce("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js");
     const result = await window.Tesseract.recognize(file, lang === "hi" ? "hin+eng" : "eng");
     const text = cleanTranscript(result && result.data ? result.data.text : "");
-    if (text.length < 30) throw new Error("ocr-empty");
+    if (!text) throw new Error("ocr-empty");
     els.transcript.value = (els.transcript.value.trim() ? els.transcript.value.trim() + "\n" : "") + text;
     if (!els.notesTitle.value.trim()) els.notesTitle.value = file.name.replace(/\.[^.]+$/, "");
     updateStats();
