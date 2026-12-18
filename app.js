@@ -191,14 +191,87 @@ async function tryFetch(url) {
 function validCaption(text){ return !!(text && text.trim().length>=15 && text.trim().split(/\s+/).filter(Boolean).length>=3); }
 function anyCaption(text){ return !!(text && text.trim().length>=3); }
 let captionBest=""; // race ke dauraan mila sabse lamba partial text
+let captionRunSeq=0; // har race ka number: purani race ka late result naye video mein nahi ghusega
 function isJunkCaption(t){
   return /verifying your browser|attention required|just a moment|checking your browser|sign in to confirm|are you a robot|captcha|cloudflare|enable javascript|access denied|403 forbidden|endpoint disabled/i.test(t)
     || /\{[^}]*:[^}]*;[^}]*\}/.test(t.slice(0,600))           // CSS junk
     || (t.match(/https?:\/\//g)||[]).length > 8;               // link-dump junk
 }
-function recordCaption(text){ const t=(text||"").trim();
-  if(t && !isJunkCaption(t) && t.length>captionBest.length) captionBest=t;
-  return (t && !isJunkCaption(t)) ? t : ""; }
+/* ---- Galat-video guard: har route ko apni pehchan saabit karni hogi ----
+   Route jo title/channel/videoId de, woh link wale video se match kare;
+   caption URL mein jo videoId ho wohi link wala ho; aur jis route ke paas
+   koi pehchan nahi (proxy timedtext), uska transcript title ke topic
+   shabdon se match kare. Mismatch = reject, notes outline se banenge,
+   galat video ke notes kabhi nahi. */
+const IDENTITY_STOP=new Set("the a an and or of to in for on with by at from this that it is are was were be been as class lecture video complete full part chapter topic study studies exam exams bank banking ssc railway upsc board live marathon session special".split(/\s+/));
+function identityTokens(s){
+  return [...new Set(normWords(s||"").filter(w=>w.length>=3&&!/^\d+$/.test(w)))];
+}
+function tokenOverlap(a,b){
+  const A=new Set(a),B=new Set(b);
+  if(!A.size||!B.size) return 0;
+  let inter=0; for(const w of A) if(B.has(w)) inter++;
+  return inter/Math.min(A.size,B.size);
+}
+function identityMismatch(expected,actual){
+  if(!expected||!actual) return false;
+  const e=identityTokens(expected),a=identityTokens(actual);
+  if(!e.length||!a.length) return false;
+  return tokenOverlap(e,a)<0.34;
+}
+function verifyRouteIdentity(id,meta,ctx){
+  if(!meta) return true;
+  const routeId=meta.videoId||meta.id||(meta.url?parseVideoId(meta.url):null);
+  if(routeId&&routeId!==id) return false;
+  const expTitle=(ctx&&ctx.title)||(videoMeta&&videoMeta.id===id?videoMeta.title:"");
+  const expAuthor=(ctx&&ctx.author)||(videoMeta&&videoMeta.id===id?videoMeta.author:"");
+  if(identityMismatch(expTitle,meta.title)) return false;
+  if(identityMismatch(expAuthor,meta.author||meta.channel||meta.uploader)) return false;
+  return true;
+}
+function idsInUrl(url){
+  let s=String(url||"");
+  try{ s=decodeURIComponent(s); }catch(e){}
+  const ids=new Set();
+  const patterns=[/[?&]v=([A-Za-z0-9_-]{11})/g,/\/captions\/([A-Za-z0-9_-]{11})/g,
+    /\/streams\/([A-Za-z0-9_-]{11})/g,/\/videos\/([A-Za-z0-9_-]{11})/g,
+    /\/vi\/([A-Za-z0-9_-]{11})\//g,/youtu\.be\/([A-Za-z0-9_-]{11})/g,
+    /\/(?:live|shorts|embed)\/([A-Za-z0-9_-]{11})/g];
+  for(const p of patterns){ let m; while((m=p.exec(s))) ids.add(m[1]); }
+  return ids;
+}
+function verifyCaptionUrl(url,id,allowOpaque){
+  const ids=idsInUrl(url);
+  if(ids.size) return ids.size===1&&ids.has(id); // URL mein doosra videoId = galat video
+  return !!allowOpaque; // opaque URL sirf tab, jab parent response pehchan de chuka ho
+}
+function skeletonWord(w){ return w.replace(/(.)\1+/g,"$1"); } // error/eror, grammar/gramar ek jaise
+function transcriptMatchesVideo(text,id,ctx){
+  const expTitle=(ctx&&ctx.title)||(videoMeta&&videoMeta.id===id?videoMeta.title:"");
+  const expAuthor=(ctx&&ctx.author)||(videoMeta&&videoMeta.id===id?videoMeta.author:"");
+  const topic=identityTokens(expTitle).filter(w=>w.length>=4&&!IDENTITY_STOP.has(w));
+  if(!topic.length) return false; // pehchan hi nahi toh bina-pehchan route par bharosa nahi
+  if(!text||text.trim().length<1200) return false; // chhota text topic saabit nahi kar sakta
+  const words=new Set(normWords(text).map(skeletonWord));
+  const hits=topic.filter(w=>words.has(skeletonWord(w))).length;
+  const authorHits=identityTokens(expAuthor).filter(w=>w.length>=4&&words.has(skeletonWord(w))).length;
+  return hits>=2||(hits>=1&&authorHits>=1);
+}
+function recordCaption(text,ctx){
+  const t=(text||"").trim();
+  if(ctx&&ctx.run!==captionRunSeq) return ""; // purani race ka late result: phenk do
+  if(t&&!isJunkCaption(t)&&t.length>captionBest.length) captionBest=t;
+  return (t&&!isJunkCaption(t))?t:"";
+}
+/* verified=true: route ne videoId/title/channel match karke dikhaya.
+   verified=false: sirf topic-match par hi transcript chalega. */
+function acceptCaption(text,id,ctx,verified){
+  const t=(text||"").trim();
+  if(!t||isJunkCaption(t)) return "";
+  if(ctx&&ctx.run!==captionRunSeq) return "";
+  if(!verified&&!transcriptMatchesVideo(t,id,ctx)) return "";
+  return recordCaption(t,ctx);
+}
 async function fetchText(url,opts,ms){
   const ctrl=new AbortController(); const timer=setTimeout(()=>ctrl.abort(),ms||12000);
   try{ const r=await fetch(url,{...(opts||{}),signal:ctrl.signal}); if(!r.ok) return ""; return await r.text(); }
@@ -210,41 +283,61 @@ function captionTracksFromPlayer(jsonText){
     return tracks.sort((a,b)=>((b.languageCode||"").startsWith("en")?1:0)-((a.languageCode||"").startsWith("en")?1:0));
   }catch(e){ return []; }
 }
-async function captionsFromTracks(tracks){
-  for(const tr of tracks.slice(0,4)){
+async function captionsFromTracks(tracks,id,ctx){
+  for(const tr of (tracks||[]).slice(0,4)){
     if(!tr.baseUrl) continue;
+    // Track URL mein link wala videoId hona hi chahiye, warna galat video ka track hai
+    if(!verifyCaptionUrl(tr.baseUrl,id,false)) continue;
     for(const fmt of ["json3","vtt",""]){
       const raw=await fetchText(tr.baseUrl+(fmt?"&fmt="+fmt:""),null,12000);
-      const text=recordCaption(parseCaptionText(raw)); if(validCaption(text)) return text;
+      const text=acceptCaption(parseCaptionText(raw),id,ctx,true); if(validCaption(text)) return text;
     }
     // English translation of any track
     const raw=await fetchText(tr.baseUrl+"&fmt=json3&tlang=en",null,12000);
-    const text=recordCaption(parseCaptionText(raw)); if(validCaption(text)) return text;
+    const text=acceptCaption(parseCaptionText(raw),id,ctx,true); if(validCaption(text)) return text;
   }
   return "";
 }
-async function strategyTimedtext(id){
+async function strategyTimedtext(id,ctx){
+  // URL mein videoId hum khud daal rahe hain: request hi pehchan hai
   const urls=[];
   for(const l of ["en","en-IN","hi","hi-IN"]) for(const kind of ["","&kind=asr"]){
     urls.push(`https://www.youtube.com/api/timedtext?v=${id}&lang=${l}${kind}&fmt=json3`);
     urls.push(`https://video.google.com/timedtext?v=${id}&lang=${l}${kind}`);
   }
   const results=await Promise.all(urls.map(u=>fetchText(u,null,10000)));
-  for(const raw of results){ const text=recordCaption(parseCaptionText(raw)); if(validCaption(text)) return text; }
+  for(const raw of results){ const text=acceptCaption(parseCaptionText(raw),id,ctx,true); if(validCaption(text)) return text; }
   throw new Error("timedtext-empty");
 }
-async function strategyInnertube(id){
+async function strategyInnertube(id,ctx){
   const body={context:{client:{clientName:"ANDROID",clientVersion:"19.09.37",androidSdkVersion:30,hl:"en",gl:"IN"}},videoId:id};
   const raw=await fetchText("https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
     {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)},15000);
-  const text=await captionsFromTracks(captionTracksFromPlayer(raw));
+  let j=null; try{ j=JSON.parse(raw); }catch(e){}
+  const v=(j&&j.videoDetails)||{};
+  // Player response ki pehchan link wale video se match kare tabhi tracks chalenge
+  if(!verifyRouteIdentity(id,{videoId:v.videoId,title:v.title,author:v.author},ctx))
+    throw new Error("innertube-mismatch");
+  const text=await captionsFromTracks(captionTracksFromPlayer(raw),id,ctx);
   if(validCaption(text)) return text; throw new Error("innertube-empty");
 }
-async function strategyProxies(id){
+function watchPageIdentity(raw,id,ctx){
+  // Watch page tabhi sach, jab usme link wala videoId aur title/channel match kare
+  if(!raw) return false;
+  const hasId=raw.includes('"videoId":"'+id+'"')||raw.includes("watch?v="+id);
+  if(!hasId) return false;
+  const tm=raw.match(/"videoDetails":\{[^}]*?"title":"((?:\\.|[^"\\])*)"/);
+  const am=raw.match(/"videoDetails":\{[^}]*?"author":"((?:\\.|[^"\\])*)"/);
+  let title="",author="";
+  try{ if(tm) title=JSON.parse('"'+tm[1]+'"'); }catch(e){}
+  try{ if(am) author=JSON.parse('"'+am[1]+'"'); }catch(e){}
+  return verifyRouteIdentity(id,{videoId:id,title,author},ctx);
+}
+async function strategyProxies(id,ctx){
   const targets=[
-    `https://www.youtube.com/api/timedtext?v=${id}&lang=en&fmt=json3`,
-    `https://www.youtube.com/api/timedtext?v=${id}&lang=hi&fmt=json3`,
-    `https://www.youtube.com/watch?v=${id}`,
+    {kind:"timedtext",url:`https://www.youtube.com/api/timedtext?v=${id}&lang=en&fmt=json3`},
+    {kind:"timedtext",url:`https://www.youtube.com/api/timedtext?v=${id}&lang=hi&fmt=json3`},
+    {kind:"watch",url:`https://www.youtube.com/watch?v=${id}`},
   ];
   const proxies=[
     u=>"https://api.allorigins.win/raw?url="+encodeURIComponent(u),
@@ -253,19 +346,27 @@ async function strategyProxies(id){
     u=>"https://proxy.cors.sh/"+u,
   ];
   const jobs=[];
-  for(const t of targets) for(const px of proxies) jobs.push(fetchText(px(t),null,15000));
+  for(const t of targets) for(const px of proxies)
+    jobs.push(fetchText(px(t.url),null,15000).then(raw=>({kind:t.kind,raw})));
   const results=await Promise.all(jobs);
-  for(const raw of results){
+  for(const {kind,raw} of results){
     if(!raw) continue;
-    const m=raw.match(/"captionTracks":(\[.*?\])/s);
-    if(m){ try{ const text=await captionsFromTracks(JSON.parse(m[1])); if(validCaption(text)) return text; }catch(e){} }
+    if(kind==="watch"){
+      // Page ki pehchan match na ho toh uske captionTracks bhi nahi chalenge
+      // (recommended/doosre video ke tracks yahi se ghuste the)
+      if(!watchPageIdentity(raw,id,ctx)) continue;
+      const m=raw.match(/"captionTracks":(\[.*?\])/s);
+      if(m){ try{ const text=await captionsFromTracks(JSON.parse(m[1]),id,ctx); if(validCaption(text)) return text; }catch(e){} }
+      continue;
+    }
     if(/^\s*(\{|<\?xml|WEBVTT)/.test(raw) || raw.includes("<text") || raw.includes("-->")){
-      const text=recordCaption(parseCaptionText(raw)); if(validCaption(text)) return text;
+      // Proxy timedtext ke paas pehchan nahi: topic-match par hi chalega
+      const text=acceptCaption(parseCaptionText(raw),id,ctx,false); if(validCaption(text)) return text;
     }
   }
   throw new Error("proxy-empty");
 }
-async function strategyInvidious(id){
+async function strategyInvidious(id,ctx){
   let hosts=["https://yt.chocolatemoo53.com","https://yewtu.be","https://inv.nadeko.net","https://invidious.nerdvpn.de","https://invidious.jing.rocks","https://invidious.privacyredirect.com"];
   try{
     const raw=await fetchText("https://api.invidious.io/instances.json?sort_by=type,users",null,8000);
@@ -274,51 +375,61 @@ async function strategyInvidious(id){
   }catch(e){}
   const jobs=hosts.map(async host=>{
     const raw=await fetchText(`${host}/api/v1/captions/${id}`,null,12000);
-    if(!raw) throw new Error("inv-empty");
-    if(raw.trim().startsWith("{")){
-      const j=JSON.parse(raw);
-      const caps=(j.captions||[]).sort((a,b)=>(((b.languageCode||b.language_code)||"").startsWith("en")?1:0)-(((a.languageCode||a.language_code)||"").startsWith("en")?1:0));
-      for(const cap of caps.slice(0,3)){
-        if(!cap.url) continue;
-        const file=await fetchText(cap.url.startsWith("http")?cap.url:host+cap.url,null,12000);
-        const text=recordCaption(parseCaptionText(file)); if(validCaption(text)) return text;
-      }
-      throw new Error("inv-no-file");
+    if(!raw||!raw.trim().startsWith("{")) throw new Error("inv-empty");
+    const j=JSON.parse(raw);
+    if(j.videoId&&j.videoId!==id) throw new Error("inv-mismatch");
+    const caps=(j.captions||[]).sort((a,b)=>(((b.languageCode||b.language_code)||"").startsWith("en")?1:0)-(((a.languageCode||a.language_code)||"").startsWith("en")?1:0));
+    for(const cap of caps.slice(0,3)){
+      if(!cap.url) continue;
+      const fileUrl=cap.url.startsWith("http")?cap.url:host+cap.url;
+      // Caption file ke URL mein link wala videoId hona hi chahiye
+      if(!verifyCaptionUrl(fileUrl,id,false)) continue;
+      const file=await fetchText(fileUrl,null,12000);
+      const text=acceptCaption(parseCaptionText(file),id,ctx,true); if(validCaption(text)) return text;
     }
-    const text=recordCaption(parseCaptionText(raw)); if(validCaption(text)) return text; throw new Error("inv-empty");
+    throw new Error("inv-no-file");
   });
   return Promise.any(jobs);
 }
-async function strategyPiped(id){
+async function strategyPiped(id,ctx){
   const apis=["https://pipedapi.kavin.rocks","https://pipedapi.adminforge.de","https://api.piped.yt","https://pipedapi.reallyaweso.me","https://pipedapi.leptons.xyz","https://pipedapi-libre.kavin.rocks"];
   const jobs=apis.map(async api=>{
     const raw=await fetchText(`${api}/streams/${id}`,null,12000);
     const j=JSON.parse(raw);
+    // Streams response ka title/channel link wale video se match kare tabhi subtitles
+    if(!verifyRouteIdentity(id,{videoId:j.videoId||j.id,title:j.title,author:j.uploader},ctx))
+      throw new Error("piped-mismatch");
     const subs=(j.subtitles||[]).sort((a,b)=>((b.code||"").startsWith("en")?1:0)-((a.code||"").startsWith("en")?1:0));
     for(const sub of subs.slice(0,3)){
       if(!sub.url) continue;
+      // Subtitle URL opaque ho sakta hai (parent pehchan de chuka), par doosra videoId nahi chalega
+      if(!verifyCaptionUrl(sub.url,id,true)) continue;
       const file=await fetchText(sub.url,null,12000);
-      const text=recordCaption(parseCaptionText(file)); if(validCaption(text)) return text;
+      const text=acceptCaption(parseCaptionText(file),id,ctx,true); if(validCaption(text)) return text;
     }
     throw new Error("piped-empty");
   });
   return Promise.any(jobs);
 }
-async function strategyTranscribeApi(id){
-  // Free no-key transcript API (real lecture par test kiya: full captions mile).
-  // Browser CORS kabhi roke toh baaki routes + outline fallback hai hi.
+async function strategyTranscribeApi(id,ctx){
+  // Free no-key transcript API. Browser CORS kabhi roke toh baaki routes hain.
+  // Iska title/channel link wale video se match na ho toh transcript phenk do
+  // (galat video ke notes yahi se aaye the).
   const raw=await fetchText("https://transcribeyoutube.com/api/transcript",
     {method:"POST",headers:{"Content-Type":"application/json"},
      body:JSON.stringify({url:"https://www.youtube.com/watch?v="+id,lang:"en"})},30000);
   if(!raw) throw new Error("transcribe-empty");
   const j=JSON.parse(raw);
+  const meta={videoId:j.videoId||j.id||j.video_id,url:j.url,title:j.title,author:j.channel||j.author};
+  if(!verifyRouteIdentity(id,meta,ctx)) throw new Error("transcribe-mismatch");
+  const hasIdentity=!!(meta.videoId||meta.url||meta.title||meta.author);
   if(j.title && videoMeta && videoMeta.id===id && !videoMeta.title) videoMeta.title=j.title;
   if(j.channel && videoMeta && videoMeta.id===id && !videoMeta.author) videoMeta.author=j.channel;
-  const text=recordCaption((j.transcript||[]).map(x=>x.text||"").join(" "));
+  const text=acceptCaption((j.transcript||[]).map(x=>x.text||"").join(" "),id,ctx,hasIdentity);
   if(validCaption(text)) return text;
   throw new Error("transcribe-empty");
 }
-async function strategyTimedtextList(id){
+async function strategyTimedtextList(id,ctx){
   const raw=await fetchText(`https://www.youtube.com/api/timedtext?type=list&v=${id}`,null,10000);
   if(!raw) throw new Error("list-empty");
   const doc=new DOMParser().parseFromString(raw,"text/xml");
@@ -328,7 +439,7 @@ async function strategyTimedtextList(id){
   for(const tr of tracks.slice(0,4)){
     for(const extra of ["",`&name=${encodeURIComponent(tr.name)}`,"&tlang=en"]){
       const file=await fetchText(`https://www.youtube.com/api/timedtext?v=${id}&lang=${tr.lang}${extra}&fmt=json3`,null,10000);
-      const text=recordCaption(parseCaptionText(file));
+      const text=acceptCaption(parseCaptionText(file),id,ctx,true);
       if(validCaption(text)) return text;
     }
   }
@@ -344,8 +455,12 @@ function parseChaptersFromText(desc){
   return out.slice(0,40);
 }
 function mergeVideoDetails(id,d){
-  if(!d) return;
-  if(!videoMeta || videoMeta.id!==id) videoMeta={id,title:"",author:"",thumb:"https://i.ytimg.com/vi/"+id+"/hqdefault.jpg",url:"https://www.youtube.com/watch?v="+id};
+  if(!d) return false;
+  // Title/channel/videoId mismatch wala details (description/chapters bhi) reject
+  if(!verifyRouteIdentity(id,d)) return false;
+  // Purane video ka late details naye video ka meta na badle
+  if(videoMeta && videoMeta.id!==id) return false;
+  if(!videoMeta) videoMeta={id,title:"",author:"",thumb:"https://i.ytimg.com/vi/"+id+"/hqdefault.jpg",url:"https://www.youtube.com/watch?v="+id};
   if(d.title && !videoMeta.title) videoMeta.title=d.title;
   if(d.author && !videoMeta.author) videoMeta.author=d.author;
   if(d.description && (!videoMeta.description || d.description.length>videoMeta.description.length)) videoMeta.description=d.description;
@@ -353,6 +468,7 @@ function mergeVideoDetails(id,d){
   if(d.duration && !videoMeta.duration) videoMeta.duration=d.duration;
   const chapters=(d.chapters&&d.chapters.length)?d.chapters:parseChaptersFromText(videoMeta.description);
   if(chapters.length && !(videoMeta.chapters&&videoMeta.chapters.length)) videoMeta.chapters=chapters;
+  return true;
 }
 async function fetchVideoDetails(id){
   const jobs=[];
@@ -367,14 +483,14 @@ async function fetchVideoDetails(id){
     chapters=panels.map(x=>{const m=x.match(/"simpleText":"([^"]+)".*?(\d+)$/);if(!m)return null;
       const sec=Math.round(+m[2]/1000);const mm=String(Math.floor(sec/60)).padStart(2,"0"),ss=String(sec%60).padStart(2,"0");
       return {time:mm+":"+ss,title:m[1]};}).filter(Boolean);
-    mergeVideoDetails(id,{title:v.title,author:v.author,description:v.shortDescription,
+    mergeVideoDetails(id,{videoId:v.videoId,title:v.title,author:v.author,description:v.shortDescription,
       keywords:v.keywords||[],duration:v.lengthSeconds?Math.round(v.lengthSeconds/60)+" min":"",chapters});
   })().catch(()=>{}));
   // Piped mirrors: description + chapters
   for(const api of ["https://pipedapi.kavin.rocks","https://pipedapi.adminforge.de","https://api.piped.yt","https://pipedapi.reallyaweso.me"]){
     jobs.push((async()=>{
       const j=JSON.parse(await fetchText(`${api}/streams/${id}`,null,12000));
-      mergeVideoDetails(id,{title:j.title,author:j.uploader,description:j.description,
+      mergeVideoDetails(id,{videoId:j.videoId||j.id,title:j.title,author:j.uploader,description:j.description,
         duration:j.duration?Math.round(j.duration/60)+" min":"",
         chapters:(j.chapters||[]).map(c=>({time:String(Math.floor((c.start||0)/60)).padStart(2,"0")+":"+String((c.start||0)%60).padStart(2,"0"),title:c.title}))});
     })().catch(()=>{}));
@@ -383,7 +499,7 @@ async function fetchVideoDetails(id){
   for(const host of ["https://yt.chocolatemoo53.com","https://yewtu.be","https://inv.nadeko.net","https://invidious.nerdvpn.de","https://invidious.privacyredirect.com"]){
     jobs.push((async()=>{
       const j=JSON.parse(await fetchText(`${host}/api/v1/videos/${id}`,null,12000));
-      mergeVideoDetails(id,{title:j.title,author:j.author,description:j.description,
+      mergeVideoDetails(id,{videoId:j.videoId,title:j.title,author:j.author,description:j.description,
         keywords:j.keywords||[],duration:j.lengthSeconds?Math.round(j.lengthSeconds/60)+" min":""});
     })().catch(()=>{}));
   }
@@ -392,6 +508,7 @@ async function fetchVideoDetails(id){
                    u=>"https://api.codetabs.com/v1/proxy?quest="+encodeURIComponent(u)]){
     jobs.push((async()=>{
       const raw=await fetchText(px("https://www.youtube.com/watch?v="+id),null,15000);
+      if(!watchPageIdentity(raw,id)) return; // page hi doosre video ka hai toh description bhi usi ka hoga
       const m=raw&&raw.match(/"shortDescription":"((?:\\.|[^"\\])*)"/);
       if(m) mergeVideoDetails(id,{description:JSON.parse('"'+m[1]+'"')});
       const km=raw&&raw.match(/"keywords":\[([^\]]*)\]/);
@@ -409,14 +526,20 @@ async function fetchCaptionsRace(id,onProgress){
     ["Caption mirrors",strategyInvidious],["Subtitle mirrors",strategyPiped],["Backup routes",strategyProxies],
   ];
   captionBest="";
+  const ctx={id,run:++captionRunSeq,
+    title:(videoMeta&&videoMeta.id===id?videoMeta.title:"")||"",
+    author:(videoMeta&&videoMeta.id===id?videoMeta.author:"")||""};
   let done=0;
   return await new Promise((resolve)=>{
     let settled=false;
-    const finish=(text)=>{ if(!settled){ settled=true; resolve(text||captionBest||""); } };
+    const finish=(text)=>{ if(!settled){ settled=true;
+      const out=text||captionBest||"";
+      captionRunSeq++; // race khatam: late aane wale results ab kahin nahi ghusenge
+      resolve(out); } };
     // Zyada se zyada itna wait; uske baad jo mila (partial bhi) usi se notes banenge
     const cap=setTimeout(()=>finish(captionBest),22000);
-    const jobs=strategies.map(([name,fn])=>fn(id).then(text=>{
-        recordCaption(text);
+    const jobs=strategies.map(([name,fn])=>fn(id,ctx).then(text=>{
+        if(ctx.run===captionRunSeq) recordCaption(text,ctx);
         if(text && text.trim().length>=1200){ clearTimeout(cap); if(onProgress)onProgress(name+" found"); finish(text); }
         return text;
       }).catch(e=>{ done++; if(onProgress)onProgress(`Trying captions… (${done}/${strategies.length} routes checked)`); return ""; }));
@@ -432,6 +555,7 @@ async function fetchCaptions() {
     fetchCaptionsRace(id,(m)=>setStatus(els.metaStatus,m)),
     fetchVideoDetails(id),
   ]);
+  if (videoMeta && videoMeta.id !== id) return ""; // beech mein naya link aa gaya: purana result phenk do
   if (anyCaption(text)) { captionsOk(text); return text; }
   // Captions na milein toh bhi koi block nahi: outline notes banenge
   setStatus(els.metaStatus, "Captions were not available, so outline notes will be made from the video title, description and chapters.", "ok");
@@ -472,6 +596,21 @@ function toRoman(text) {
     [/\bbailensing\b/gi,"balancing"],[/\bgoldan\b/gi,"golden"],[/\brools\b/gi,"rules"],
     [/\bmaijik\b/gi,"magic"],[/\bvet\b/gi,"weight"],[/\bsinpal\b/gi,"simple"],
     [/\bmeening\b/gi,"meaning"],[/\bsevings\b/gi,"savings"],[/\bphlor\b/gi,"floor"],[/\btophee\b/gi,"toffee"],[/\bprodakt\b/gi,"product"],[/\bstaarta\b/gi,"start"],[/\bdephineshan\b/gi,"definition"],[/\bdiskas\b/gi,"discuss"],[/\bsailaree\b/gi,"salary"],[/\bphiksd\b/gi,"fixed"],[/\bsevan\b/gi,"seven"],[/\bproporshanal\b/gi,"proportional"],[/\bpraais\b/gi,"price"],[/\bprophit\b/gi,"profit"],[/\bkejee\b/gi,"kg"],[/\bleval\b/gi,"level"],[/\bbesik\b/gi,"basic"],[/\bedavaans\b/gi,"advanced"],[/\bsinpala?\b/gi,"simple"],[/\bkainsil\b/gi,"cancel"],[/\bgalat\b/gi,"galat"],[/\b Oph\b/g," of"],[/\boph\b/gi,"of"],
+    [/\baartikal\b/gi,"article"],[/\bpronaauna?\b/gi,"pronoun"],[/\bvarb\b/gi,"verb"],
+    [/\bnaaun\b/gi,"noun"],[/\bsabjekt\b/gi,"subject"],[/\bprep[aa]?\w*ishan\b/gi,"preposition"],
+    [/\bknjakshan\b/gi,"conjunction"],[/\bjarnd\b/gi,"gerund"],[/\bnyoomaral\b/gi,"numeral"],
+    [/\bobjektiv\b/gi,"objective"],[/\bsabjektiv\b/gi,"subjective"],[/\bsingyular\b/gi,"singular"],
+    [/\bplyural\b/gi,"plural"],[/\badjektiv\b/gi,"adjective"],[/\bera[ar]\b/gi,"error"],
+    [/\bdetekshan\b/gi,"detection"],[/\bgraamar\b/gi,"grammar"],[/\bsentens\b/gi,"sentence"],
+    [/\bklaaj\b/gi,"clause"],[/\bphrej\b/gi,"phrase"],[/\binfintiv\b/gi,"infinitive"],
+    [/\brijalt\b/gi,"result"],[/\bknpanee\b/gi,"company"],[/\bekyooresee\b/gi,"accuracy"],
+    [/\bvedanesade\b/gi,"wednesday"],[/\bklaas\b/gi,"class"],[/\bbaich\b/gi,"batch"],
+    [/\bsingal\b/gi,"single"],[/\bentitee\b/gi,"entity"],[/\bbitaveen\b/gi,"between"],
+    [/\bnegetiv\b/gi,"negative"],[/\bphorm\b/gi,"form"],[/\baaee\s+enajee\b/gi,"ing"],
+    [/\bprepa\s+ishan\b/gi,"preposition"],[/prepa.ishan/gi,"preposition"],
+    [/\bsaaid\b/gi,"side"],[/\bvarba\b/gi,"verb"],[/\bsinpalee\b/gi,"simply"],
+    [/\btebal\b/gi,"table"],[/\bsheyar\b/gi,"share"],[/\bholdars\b/gi,"holders"],
+    [/\bchailenjes\b/gi,"challenges"],[/\bkesa\b/gi,"case"],
   ];
   for (const [re, rep] of fixes) x = x.replace(re, rep);
   return x.replace(/\s+/g, " ").trim();
@@ -653,6 +792,16 @@ const STOP = new Set(("the a an and or of to in is are was were be been for on w
 const CUE = /(important|dhyaan|note karo|yaad rakho|formula|shortcut|trick|rule|definition|matlab|kehte hain|kaha jata|is called|means|always|hamesha|kabhi nahi|exam mein|exam me|question aata|dhyan)/i;
 const EXAMPLE_RE = /(example|for instance|maan lo|maan lijiye|suppose|jaise ki|udahaaran|udaharan|let us take|lets take)/i;
 const FORMULA_RE = /([A-Za-z0-9%)\]]\s*=\s*[^.;]{2,60}|[0-9]+\s*:\s*[0-9]+|[0-9]+(\.[0-9]+)?\s*%|√\s*[0-9]+|[A-Za-z]\s*\/\s*[A-Za-z0-9]+|x\s*=\s*[0-9]+)/;
+function hasFormula(s){
+  const x=String(s||"");
+  if(/[A-Za-z0-9%)\]]\s*=\s*[^.;]{2,60}/.test(x)) return true;
+  if(/√\s*[0-9]+|sqrt\s*[0-9]+/i.test(x)) return true;
+  // Ratio 2:3 hai, time 1:30 baje nahi
+  const ratio=x.match(/\b(\d{1,3})\s*:\s*(\d{1,3})\b/);
+  if(ratio&&+ratio[1]<=30&&+ratio[2]<=30&&!/\b(baje|am|pm|o'clock|time|class|batch)\b/i.test(x)) return true;
+  if(/[0-9]+(\.[0-9]+)?\s*%/.test(x)&&/(=|\bof\b|percent|pratishat|ka matlab)/i.test(x)) return true;
+  return false;
+}
 
 function wordFreq(sentences) {
   const freq = new Map();
@@ -678,18 +827,110 @@ function scoreSentence(s, freq) {
   if (/\b(dosto|doston|bhai|samajh aaya|theek hai na|hai na)\b/i.test(s)) score -= 8;
   return score;
 }
-function headingFor(chunk, freq, index) {
-  // Chunk ke sabse zyada aane wale 2-3 topic shabd se heading
-  const local = new Map();
-  for (const s of chunk) {
-    for (const w of normWords(s)) {
-      if (w.length > 3 && !STOP.has(w) && !/^\d+$/.test(w) && !/^(dosto|doston|sawaal|jawaab|baat|cheez|tarah|bhai)$/.test(w)) local.set(w, (local.get(w) || 0) + 1);
-    }
+const HEADING_FILLER=new Set(("mainne aapa aap hum tum aaee enajee pareshaan aapane aapako aapake aapakaa aapakee sakate sakataa sakatee dekhaa dekhe dekho aaegaa aaega aaegee aaegaa hogaa hogee hoga hogi karataa karatee karate rakhanaa lenaa chaahate sirph sab kuchh yah vo jo jab tab agar hee bhee naheen mein kaa kee thaa thee hotaa hotee rahaa rahee gayaa gayee aataa aatee jaataa jaatee letaa letee detaa detee bolataa kahataa samajhataa maanaa cheej mujhe hoon chaahie beech saal phir baraabar karenge isako usako inako unako meraa meree teraa teree hamaraa hamaaraa tumhaaraa apanaa apanee apane doosaraa doosaree pehalaa pehalee aakhiree jyaadaa isamen lekin itanaa donon rahegaa rahegee kahaa aise baad paas oopar neeche andar baahar peeche aage samane klaas baich test baje din samay chalie chaliye sara oke sahee dikhoge dikhegaa lagegaa milegaa padegaa karnaa karnee hone honaa vaalaa vaalee vaale vaala chaahe kyonki isalie isakaa isakee isake usakaa unakaa unake jisa jise kise kyaa kab kahaan kitanaa kitanee kitane saare sabhee koee sabase baraa chhotaa liyaa diyaa kiyaa huaa huee chalaa chalee question questions answer answers example examples lecture class video chapter topic topics point points thing things way ways time times day days student students dost dosto doston bhai sir madam dekhiye suniye bataiye samjhiye dhyaan dhyan matlab yaani yani jaise tarah tarike pehle dusra dusri teesra aakhiri phir abhi yahan wahan kahan kab kya kyun kaise kitna kitni kitne sawaal jawaab baat baatein cheez cheezein log aadmi banda wala wali wale hota hoti hote hoga hogi raha rahi rahe gaya gayi karna karte karta karti karke lena lene dena aana aata aati jaana jaata jaati bolna bolte kehta kehti samajh samjha aaya aayi theek achha accha bilkul haan nahi hai hain tha thi hoga sakta sakti chahiye padega milega hoga honge").split(/\s+/));
+const TOPIC_VOCAB=new Set(("error detection grammar subject verb pronoun article preposition conjunction gerund numeral noun adjective adverb tense clause phrase sentence singular plural objective subjective case rule rules ratio proportion percentage percent average profit loss interest speed distance work partnership mixture number series coding decoding puzzle seating blood relation direction inequality syllogism simplification quadratic approximation interpretation banking awareness computer english reasoning quant vocabulary synonym antonym spelling comprehension passage para jumble cloze voice narration degree comparative superlative infinitive participle modal auxiliary determiner quantifier").split(/\s+/));
+function isTopicWord(w){
+  if(w.length<4||!/^[a-z][a-z-]*$/.test(w)||STOP.has(w)||HEADING_FILLER.has(w)) return false;
+  // Transliterated Hindi shabd aksar aa/ee/oo par khatam hote hain; topic shabd nahi
+  if(/(aa|ee|oo)$/.test(w)&&!TOPIC_VOCAB.has(w)) return false;
+  return true;
+}
+function titleCaseWords(words){
+  return words.map(w=>w.charAt(0).toUpperCase()+w.slice(1)).join(" ");
+}
+function headingFor(chunk, freq, index, opts){
+  /* Chapter title chunk ke topic shabdon se: do-shabd wale topic phrase
+     (Subject Verb, Error Detection, Ratio Proportion) sabse upar, phir
+     title se milte shabd, phir zyada aane wale topic shabd. Filler/Hindi
+     bol-chaal ke shabd heading mein kabhi nahi. */
+  opts=opts||{};
+  const used=opts.used||new Set();
+  const titleWords=new Set(normWords(opts.title||"").filter(isTopicWord));
+  const uni=new Map(), bi=new Map(), firstAt=new Map();
+  let pos=0;
+  for(const snt of chunk){
+    const words=normWords(snt);
+    words.forEach((w,i)=>{
+      if(isTopicWord(w)){
+        uni.set(w,(uni.get(w)||0)+1);
+        if(!firstAt.has(w)) firstAt.set(w,pos);
+      }
+      const next=words[i+1];
+      if(next&&isTopicWord(w)&&isTopicWord(next)){
+        const key=w+" "+next;
+        bi.set(key,(bi.get(key)||0)+1);
+        if(!firstAt.has(key)) firstAt.set(key,pos);
+      }
+      pos++;
+    });
   }
-  const top = [...local.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([w]) =>
-    w.charAt(0).toUpperCase() + w.slice(1));
-  if (top.length >= 2) return top.join(" • ");
-  return t("docPart") + " " + (index + 1);
+  const globalMax=Math.max(1,...[...(freq?freq.values():[1])]);
+  const candidates=[];
+  for(const [key,count] of bi){
+    const words=key.split(" ");
+    const titleBonus=words.filter(w=>titleWords.has(w)).length*3;
+    const vocabBonus=words.filter(w=>TOPIC_VOCAB.has(w)).length*4;
+    if(count>=2||titleBonus>0||vocabBonus>0)
+      candidates.push({heading:titleCaseWords(words),score:count*3+titleBonus+vocabBonus-firstAt.get(key)/100000});
+  }
+  const topUni=[...uni.entries()]
+    .map(([w,count])=>({w,count,score:count+(titleWords.has(w)?3:0)+(TOPIC_VOCAB.has(w)?4:0)-((freq&&freq.get(w)>globalMax*0.6)?2:0)}))
+    .sort((a,b)=>b.score-a.score||firstAt.get(a.w)-firstAt.get(b.w));
+  if(topUni.length>=2){
+    const words=topUni.slice(0,3).map(x=>x.w)
+      .sort((a,b)=>firstAt.get(a)-firstAt.get(b));
+    // Do shabd kaafi hain jab teesra kamzor ho
+    const chosen=(topUni[2]&&topUni[2].score>=topUni[0].score*0.6)?words:words.slice(0,2);
+    candidates.push({heading:titleCaseWords(chosen),score:topUni[0].score+1});
+  }else if(topUni.length===1){
+    candidates.push({heading:titleCaseWords([topUni[0].w]),score:topUni[0].score});
+  }
+  candidates.sort((a,b)=>b.score-a.score);
+  for(const c of candidates){
+    if(c.heading&&!used.has(c.heading.toLowerCase())) return c.heading;
+  }
+  if(candidates.length) return candidates[0].heading;
+  return t("docPart")+" "+(index+1);
+}
+const RULE_RE=/(rule hai|rule yaad|formula|shortcut|trick|always|never|must|should|hamesha|kabhi nahi|yaad rakho|note karo|dhyaan do|dhyan do|kehte hain|is called|means|bhoolna)/i;
+function shortRuleFragment(s){
+  const x=toRoman(s);
+  if(hasFormula(x)) return capText(formulaFragment(x),90);
+  // Intro hatao, sirf rule wala hissa rakho: poora sentence repeat nahi hoga
+  let core=x
+    .replace(/^.*?\brule hai ki\b\s*/i,"")
+    .replace(/^.*?\bmatlab hai ki\b\s*/i,"")
+    .replace(/^(hamesha\s+)?yaad rakho[,\s]*/i,"")
+    .replace(/^rule yaad rakho[,\s]*/i,"")
+    .replace(/^kabhi nahi bhoolna[,\s]*/i,"")
+    .replace(/^(dhyaan do|dhyan do|note karo)[,\s]*/i,"")
+    .replace(/^(aur|toh|to|phir|ab|dekho|samjho|dosto|doston)\b[,\s]*/i,"");
+  const clauses=core.split(/[,;]|\blekin\b|\bmagar\b|\baur\b/i).map(c=>c.trim()).filter(c=>c.length>=14);
+  if(clauses.length>1){
+    const best=clauses.find(c=>RULE_RE.test(c))||clauses.sort((a,b)=>b.length-a.length)[0];
+    if(best.length>=core.length*0.45) core=best;
+  }
+  core=core.charAt(0).toUpperCase()+core.slice(1);
+  return tidySentence(capText("Rule: "+core,90));
+}
+function isRepeatOfPoint(fragment,point){
+  // Chhota formula/rule extract repeat nahi hai; lagbhag poora point hi repeat hai
+  return similarity(fragment,point)>=0.85&&fragment.length>=point.length*0.7;
+}
+function revisionForSection(chunk,points){
+  /* Quick Revision Table: sirf formula/rule short mein, Key Points ka repeat nahi.
+     Formula/rule na ho toh table hi nahi banti. */
+  const candidates=(chunk||[])
+    .filter(s=>hasFormula(s)||RULE_RE.test(s))
+    .map(shortRuleFragment)
+    .filter(x=>x&&x.length>=14);
+  return dedupeSimilar(candidates,0.72)
+    .filter(frag=>!(points||[]).some(pt=>isRepeatOfPoint(frag,pt)))
+    .slice(0,3);
+}
+function nonRepeatSummary(summary,sections,formulas,examples){
+  const seen=[...(sections||[]).flatMap(sec=>sec.points||[]),...(formulas||[]),...(examples||[])];
+  return (summary||[]).filter(item=>!seen.some(x=>similarity(x,item)>=0.6));
 }
 function tidySentence(s) {
   let x = capText(s, 300);
@@ -851,6 +1092,7 @@ function generateNotes() {
     const perSection = Math.max(basePerSection, Math.ceil(sentences.length / maxSections));
     const pointsPerSection = detail === "short" ? 4 : detail === "detailed" ? 7 : 6;
     const usedPoints = [];
+    const usedHeadings = new Set();
     const freq = wordFreq(sentences);
     for (let i = 0; i < sentences.length; i += perSection) {
       const chunk = sentences.slice(i, i + perSection);
@@ -866,12 +1108,14 @@ function generateNotes() {
       }
       picked.sort((a, b) => a.j - b.j);
       if (picked.length) {
-        let heading = toRoman(headingFor(chunk, freq, sections.length));
-        if (sections.some((sec) => sec.heading === heading)) heading += " - Part " + (sections.length + 1);
-        sections.push({ heading, points: picked.map((r) => r.point) });
+        let heading = toRoman(headingFor(chunk, freq, sections.length, { title, used: usedHeadings }));
+        if (usedHeadings.has(heading.toLowerCase())) heading += " - Part " + (sections.length + 1);
+        usedHeadings.add(heading.toLowerCase());
+        const points = picked.map((r) => r.point);
+        sections.push({ heading, points, revision: revisionForSection(chunk, points) });
       }
     }
-    formulas = dedupeSimilar(sentences.filter((x) => FORMULA_RE.test(x)).map(formulaFragment).filter(Boolean), 0.7).slice(0, 8);
+    formulas = dedupeSimilar(sentences.filter((x) => hasFormula(x)).map(formulaFragment).filter(Boolean), 0.7).slice(0, 8);
     examples = dedupeSimilar(sentences.filter((x) => EXAMPLE_RE.test(x) && /\d/.test(x)).map(tidySentence).filter(Boolean), 0.7).slice(0, 4);
     if (!examples.length) examples = dedupeSimilar(sentences.filter((x) => EXAMPLE_RE.test(x)).map(tidySentence).filter(Boolean), 0.7).slice(0, 4);
     const summaryCount = detail === "short" ? 4 : 5;
@@ -881,6 +1125,10 @@ function generateNotes() {
     for (const r of summaryRanked) {
       if (summary.length >= summaryCount) break;
       const point = tidySentence(r.s);
+      // Summary mein Key Points/formulas/examples ka repeat nahi: naya point hi chalega
+      if (usedPoints.some((u) => similarity(u, point) >= 0.6)) continue;
+      if (formulas.some((u) => similarity(u, point) >= 0.6)) continue;
+      if (examples.some((u) => similarity(u, point) >= 0.6)) continue;
       if (summary.some((u) => similarity(u, point) >= 0.6)) continue;
       summary.push(point);
     }
@@ -895,7 +1143,7 @@ function generateNotes() {
   } else {
     sourceKind = "outline";
     sections = outlineSections(title);
-    summary = sections[0].points.slice(0, 6);
+    summary = []; // overview points ka repeat summary mein nahi
     notice = "Note: Full captions were not available for this video, so these are outline notes made from " +
       "the video title, description and chapter timestamps. Watch the lecture and add your own points under each heading.";
   }
@@ -952,8 +1200,13 @@ function conceptDiagram(n) {
 function renderNotesHtml(n) {
   const date = new Date(n.createdAt).toLocaleDateString("en-IN",
     { day: "numeric", month: "long", year: "numeric" });
-  const hasAppendix = (n.include.formulas && n.formulas.length) ||
-    (n.include.examples && n.examples.length) || (n.include.summary && n.summary.length);
+  const cleanSummary = nonRepeatSummary(n.summary, n.sections, n.formulas, n.examples);
+  const appendixParts = [];
+  if (n.include.formulas && n.formulas.length) appendixParts.push("Formulas");
+  if (n.include.examples && n.examples.length) appendixParts.push("Examples");
+  if (n.include.summary && cleanSummary.length) appendixParts.push("Summary");
+  const appendixTitle = appendixParts.join(", ").replace(/, ([^,]*)$/, " & $1");
+  const hasAppendix = appendixParts.length > 0;
   const hasPractice = n.include.questions && n.questions.length;
   const total = 2 + n.sections.length + (hasAppendix ? 1 : 0) + (hasPractice ? 1 : 0);
   let page = 1;
@@ -975,7 +1228,7 @@ function renderNotesHtml(n) {
   n.sections.forEach((sec, i) => {
     toc += '<li><b>' + String(i + 1).padStart(2, "0") + '</b><span>' + esc(sec.heading) + '</span><i></i><span>Ch ' + (i + 1) + '</span></li>';
   });
-  if (hasAppendix) toc += '<li><b>A</b><span>Formulas, Examples & Summary</span><i></i><span>App A</span></li>';
+  if (hasAppendix) toc += '<li><b>A</b><span>' + esc(appendixTitle) + '</span><i></i><span>App A</span></li>';
   if (hasPractice) toc += '<li><b>B</b><span>Practice Questions</span><i></i><span>App B</span></li>';
   toc += '</ol>' + conceptDiagram(n);
   h += handbookPage(n, page++, total, toc, "toc-page");
@@ -986,16 +1239,19 @@ function renderNotesHtml(n) {
     body += '<h3>' + t("docKeyPoints") + '</h3><ul>';
     for (const point of sec.points) body += '<li>' + esc(point) + '</li>';
     body += '</ul>';
-    const rows = sec.points.slice(0, 3).map((point, j) =>
-      '<tr><td>' + (j + 1) + '</td><td>' + esc(capText(point, 150)) + '</td><td>☐</td></tr>').join("");
-    body += '<h3>Quick Revision Table</h3><table class="key-table"><thead><tr><th>#</th><th>Point to remember</th><th>Done</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    const revision = (sec.revision && sec.revision.length) ? sec.revision : revisionForSection(sec.points, sec.points);
+    if (revision.length) {
+      const rows = revision.slice(0, 3).map((item, j) =>
+        '<tr><td>' + (j + 1) + '</td><td>' + esc(capText(item, 110)) + '</td><td>☐</td></tr>').join("");
+      body += '<h3>Quick Revision Table</h3><table class="key-table"><thead><tr><th>#</th><th>Formula / Rule to remember</th><th>Done</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    }
     if (i === 0) body += conceptDiagram(n);
     h += handbookPage(n, page++, total, body, "chapter-page");
   });
 
   // Appendix: formulas / examples / summary
   if (hasAppendix) {
-    let body = '<p class="chapter-no">Appendix A</p><h2>Formulas, Examples & Summary</h2>';
+    let body = '<p class="chapter-no">Appendix A</p><h2>' + esc(appendixTitle) + '</h2>';
     if (n.include.formulas && n.formulas.length) {
       body += '<div class="formula-box"><h3>★ ' + t("docFormulas") + '</h3><ul>';
       for (const f of n.formulas) body += '<li>' + esc(f) + '</li>';
@@ -1006,9 +1262,9 @@ function renderNotesHtml(n) {
       for (const e of n.examples) body += '<li>' + esc(e) + '</li>';
       body += '</ul></div>';
     }
-    if (n.include.summary && n.summary.length) {
+    if (n.include.summary && cleanSummary.length) {
       body += '<div class="summary-box"><h3>' + t("docSummary") + '</h3><ul>';
-      for (const item of n.summary) body += '<li>' + esc(item) + '</li>';
+      for (const item of cleanSummary) body += '<li>' + esc(item) + '</li>';
       body += '</ul></div>';
     }
     h += handbookPage(n, page++, total, body, "appendix-page");
@@ -1041,9 +1297,10 @@ function renderNotesMarkdown(n) {
     m += "\n## " + t("docExamples") + "\n";
     for (const e of n.examples) m += "- " + e + "\n";
   }
-  if (n.include.summary && n.summary.length) {
+  const mdSummary = nonRepeatSummary(n.summary, n.sections, n.formulas, n.examples);
+  if (n.include.summary && mdSummary.length) {
     m += "\n## " + t("docSummary") + "\n";
-    for (const s of n.summary) m += "- " + s + "\n";
+    for (const s of mdSummary) m += "- " + s + "\n";
   }
   if (n.include.questions && n.questions.length) {
     m += "\n## " + t("docQuestions") + "\n";
@@ -1066,10 +1323,14 @@ function showNotes(n) {
   }
   // Purani history ke Devanagari notes bhi Roman mein dikhao
   n.title = toRoman(n.title || "My Class Notes");
-  if (n.sections) n.sections = n.sections.slice(0, 12).map((sec) => ({
-    heading: toRoman(sec.heading || "Key Points"),
-    points: dedupeSimilar((sec.points || []).map(tidySentence).filter(Boolean), 0.75).slice(0, 7),
-  })).filter((sec) => sec.points.length);
+  if (n.sections) n.sections = n.sections.slice(0, 12).map((sec) => {
+    const points = dedupeSimilar((sec.points || []).map(tidySentence).filter(Boolean), 0.75).slice(0, 7);
+    const revision = (sec.revision && sec.revision.length)
+      ? dedupeSimilar(sec.revision.map((x) => capText(x, 95)).filter(Boolean), 0.72)
+          .filter((frag) => !points.some((pt) => isRepeatOfPoint(frag, pt))).slice(0, 3)
+      : revisionForSection(points, points);
+    return { heading: toRoman(sec.heading || "Key Points"), points, revision };
+  }).filter((sec) => sec.points.length);
   for (const k of ["formulas", "examples", "summary", "questions"]) {
     if (Array.isArray(n[k])) n[k] = dedupeSimilar(n[k].map((x) => capText(x, 300)).filter(Boolean), 0.8);
   }

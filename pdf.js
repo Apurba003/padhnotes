@@ -65,6 +65,54 @@
   }
 
   function asArray(v) { return Array.isArray(v) ? v.filter(function (x) { return x != null && String(x).trim(); }) : []; }
+  function normWordSet(text) {
+    return new Set(sanitizeText(text).toLowerCase().replace(/[^a-z0-9%\s]/g, " ").split(/\s+/).filter(Boolean));
+  }
+  function textSimilarity(a, b) {
+    var A = normWordSet(a), B = normWordSet(b);
+    if (!A.size || !B.size) return 0;
+    var inter = 0; A.forEach(function (w) { if (B.has(w)) inter++; });
+    return inter / Math.min(A.size, B.size);
+  }
+  var PDF_FORMULA_RE = /([A-Za-z0-9%)\]]\s*=\s*[^.;]{2,60}|[0-9]+\s*:\s*[0-9]+|[0-9]+(\.[0-9]+)?\s*%|sqrt\s*[0-9]+)/i;
+  var PDF_RULE_RE = /(rule hai|rule yaad|formula|shortcut|trick|always|never|must|should|hamesha|kabhi nahi|yaad rakho|note karo|is called|means|bhoolna)/i;
+  function shortRule(text) {
+    var x = sanitizeText(text);
+    var isTime = /\b(baje|am|pm|time|class|batch)\b/i.test(x);
+    var m = isTime ? null : x.match(/[^.;]{0,60}(?:[A-Za-z0-9%)\]]\s*=\s*[^.;]{2,60}|[0-9]+\s*:\s*[0-9]+(?:\s*:\s*[0-9]+)?|[0-9]+(?:\.[0-9]+)?\s*%|sqrt\s*[0-9]+)[^.;]{0,40}/i);
+    if (m) x = m[0].trim();
+    else {
+      x = x.replace(/^.*?\brule hai ki\b\s*/i, "")
+        .replace(/^(hamesha\s+)?yaad rakho[,\s]*/i, "")
+        .replace(/^kabhi nahi bhoolna[,\s]*/i, "");
+      var clauses = x.split(/[,;]|\baur\b/i).map(function (c) { return c.trim(); }).filter(function (c) { return c.length >= 14; });
+      if (clauses.length > 1) {
+        var best = clauses.filter(function (c) { return PDF_RULE_RE.test(c); })[0] ||
+          clauses.sort(function (a, b) { return b.length - a.length; })[0];
+        if (best.length >= x.length * 0.45) x = best;
+      }
+      x = "Rule: " + x.charAt(0).toUpperCase() + x.slice(1);
+    }
+    if (x.length > 90) x = x.slice(0, 87).replace(/\s+\S*$/, "") + ".";
+    return x;
+  }
+  function isRepeatOfPoint(fragment, point) {
+    return textSimilarity(fragment, point) >= 0.85 && fragment.length >= point.length * 0.7;
+  }
+  /* Quick Revision: sirf formula/rule short, Key Points ka repeat nahi */
+  function revisionFor(points, given) {
+    var source = asArray(given).length ? asArray(given).map(sanitizeText)
+      : points.filter(function (pt) { return PDF_FORMULA_RE.test(pt) || PDF_RULE_RE.test(pt); }).map(shortRule);
+    var out = [];
+    source.forEach(function (item) {
+      var frag = item.length > 95 ? shortRule(item) : item;
+      if (!frag || frag.length < 14) return;
+      if (points.some(function (pt) { return isRepeatOfPoint(frag, pt); })) return;
+      if (out.some(function (x) { return textSimilarity(x, frag) >= 0.72; })) return;
+      out.push(frag);
+    });
+    return out.slice(0, 3);
+  }
 
   /* Notes data hamesha complete rakho: purani history / aadha data bhi PDF dega. */
   function ensureNotesData(input) {
@@ -79,10 +127,10 @@
     n.summary = asArray(n.summary).map(sanitizeText).filter(Boolean).slice(0,5);
     n.questions = asArray(n.questions).map(sanitizeText).filter(Boolean).slice(0,11);
     n.sections = asArray(n.sections).map(function (sec) {
+      var points = asArray(sec && sec.points).map(sanitizeText).filter(Boolean).slice(0, 7);
       return { heading: sanitizeText(sec && sec.heading) || "Key Points",
-               points: asArray(sec && sec.points).map(sanitizeText).filter(Boolean) };
+               points: points, revision: revisionFor(points, sec && sec.revision) };
     }).filter(function (sec) { return sec.points.length; }).slice(0, 12);
-    n.sections.forEach(function(sec){ sec.points = sec.points.slice(0,7); });
 
     if (!n.sections.length && n.markdown) n.sections = sectionsFromMarkdown(n.markdown);
     if (!n.sections.length && n.html) n.sections = sectionsFromHtml(n.html);
@@ -94,6 +142,16 @@
         "Solve practice questions notes-closed, then check your mistakes."
       ]}];
     }
+    n.sections.forEach(function (sec) {
+      if (!sec.revision) sec.revision = revisionFor(sec.points, null);
+    });
+    // Appendix summary mein Key Points/formulas/examples ka repeat nahi
+    var seenTexts = [];
+    n.sections.forEach(function (sec) { seenTexts = seenTexts.concat(sec.points); });
+    seenTexts = seenTexts.concat(n.formulas, n.examples);
+    n.summary = n.summary.filter(function (item) {
+      return !seenTexts.some(function (x) { return textSimilarity(x, item) >= 0.6; });
+    });
     if (!n.questions.length) {
       n.questions = n.sections.slice(0, 8).map(function (sec) {
         return "Explain the main points of " + sec.heading + " in your own words.";
@@ -228,7 +286,7 @@
       { size: 9, color: MUTED, align: "center", x: PAGE_W / 2, width: CONTENT_W, after: 4 });
   };
   Builder.prototype.table = function (points) {
-    var rows = points.slice(0, 3).map(function(x){ return x.length>150 ? x.slice(0,147).replace(/\s+\S*$/,'')+'.' : x; });
+    var rows = points.slice(0, 3).map(function(x){ return x.length>110 ? x.slice(0,107).replace(/\s+\S*$/,'')+'.' : x; });
     if (!rows.length) return;
     this.ensure(24);
     this.text("Quick Revision Table", { size: 13, style: "bold", after: 3 });
@@ -238,7 +296,7 @@
       self.ensure(10);
       var y = self.y;
       self.rect(MARGIN, y, CONTENT_W, 9, INK, INK);
-      [["#", MARGIN + 3], ["Point to remember", MARGIN + colNo + 3], ["Done", MARGIN + colNo + colPoint + 3]]
+      [["#", MARGIN + 3], ["Formula / Rule to remember", MARGIN + colNo + 3], ["Done", MARGIN + colNo + colPoint + 3]]
         .forEach(function (c) {
           self.ops.push({ type: "text", x: c[1], y: y + 6.2, line: c[0], size: 10,
             style: "bold", color: [255, 255, 255], align: "left" });
@@ -305,8 +363,12 @@
       date = new Date(n.createdAt).toLocaleDateString("en-IN",
         { day: "numeric", month: "long", year: "numeric" });
     } catch (e) { date = ""; }
-    var hasAppendix = (n.include.formulas && n.formulas.length) ||
-      (n.include.examples && n.examples.length) || (n.include.summary && n.summary.length);
+    var appendixParts = [];
+    if (n.include.formulas && n.formulas.length) appendixParts.push("Formulas");
+    if (n.include.examples && n.examples.length) appendixParts.push("Examples");
+    if (n.include.summary && n.summary.length) appendixParts.push("Summary");
+    var appendixTitle = appendixParts.join(", ").replace(/, ([^,]*)$/, " & $1");
+    var hasAppendix = appendixParts.length > 0;
     var hasPractice = n.include.questions && n.questions.length;
     var tocEntries = n.sections.length + (hasAppendix ? 1 : 0) + (hasPractice ? 1 : 0);
     var tocPages = Math.max(1, Math.ceil(tocEntries / 24));
@@ -358,13 +420,13 @@
       b.text("Key Points", { size: 13, style: "bold", after: 3 });
       sec.points.forEach(function (point) { b.bullet(point); });
       b.y += 4;
-      b.table(sec.points);
+      if (sec.revision && sec.revision.length) b.table(sec.revision);
       if (i === 0) b.diagram(n);
     });
 
     if (hasAppendix) {
       b.newPage(); appendixPage = b.pages.length;
-      b.heading("Appendix A", "Formulas, Examples & Summary");
+      b.heading("Appendix A", appendixTitle);
       if (n.include.formulas) b.boxedList("Formulas / Shortcuts", n.formulas, [238, 247, 244], TEAL);
       if (n.include.examples) b.boxedList("Examples", n.examples, [255, 248, 230], [217, 119, 6]);
       if (n.include.summary) b.boxedList("Summary - at a glance", n.summary, [241, 245, 249], INK);
@@ -391,7 +453,7 @@
     var entries = n.sections.map(function (sec, i) {
       return { no: String(i + 1).padStart(2, "0"), title: sec.heading, page: sectionPages[i] };
     });
-    if (hasAppendix) entries.push({ no: "A", title: "Formulas, Examples & Summary", page: appendixPage });
+    if (hasAppendix) entries.push({ no: "A", title: appendixTitle, page: appendixPage });
     if (hasPractice) entries.push({ no: "B", title: "Practice Questions", page: practicePage });
     var perPage = Math.ceil(entries.length / tocPages);
     entries.forEach(function (entry, i) {
