@@ -92,6 +92,8 @@ function applyLang() {
   els.langEn.classList.toggle("active", lang === "en");
   localStorage.setItem("padhnotes-lang", lang);
   renderHistory();
+  const cl = $("composerLangText");
+  if (cl) cl.textContent = lang === "hi" ? "Roman Hindi" : "English";
 }
 els.langHi.addEventListener("click", () => { lang = "hi"; applyLang(); });
 els.langEn.addEventListener("click", () => { lang = "en"; applyLang(); });
@@ -423,40 +425,101 @@ function generateNotes() {
 }
 els.generateBtn.addEventListener("click", generateNotes);
 
+function handbookPage(n, pageNo, total, inner, cls) {
+  return '<section class="handbook-page ' + (cls || "") + '">' +
+    '<div class="page-header"><span>PadhNotes Handbook</span><span>' + esc(n.subject || "Class Notes") + '</span></div>' +
+    '<div class="notes-doc">' + inner + '</div>' +
+    '<div class="page-footer"><span>Credit: Apurba Laskar</span><span>Page ' + pageNo + ' / ' + total + '</span></div>' +
+    '</section>';
+}
+function conceptDiagram(n) {
+  const labels = n.sections.slice(0, 4).map((sec) => sec.heading.split(" • ")[0].slice(0, 18));
+  while (labels.length < 3) labels.push(["Concept", "Formula", "Practice"][labels.length]);
+  const boxes = labels.map((label, i) => {
+    const x = 35 + i * 145;
+    return '<g><rect x="' + x + '" y="58" width="118" height="58" rx="14" fill="' +
+      ["#fef3c7", "#ccfbf1", "#dbeafe", "#fce7f3"][i % 4] + '" stroke="#1c1913" stroke-width="2"/>' +
+      '<text x="' + (x + 59) + '" y="92" text-anchor="middle" font-family="Inter,sans-serif" font-size="14" font-weight="700" fill="#1c1913">' + esc(label) + '</text></g>' +
+      (i < labels.length - 1 ? '<path d="M' + (x + 120) + ' 87 H' + (x + 143) + '" stroke="#1c1913" stroke-width="3" marker-end="url(#arrow)"/>' : "");
+  }).join("");
+  return '<figure class="diagram-box"><svg viewBox="0 0 640 170" role="img" aria-label="Concept map diagram">' +
+    '<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0 0 L7 3 L0 6 Z" fill="#1c1913"/></marker></defs>' +
+    '<text x="320" y="30" text-anchor="middle" font-family="Georgia,serif" font-size="20" font-weight="700">Concept Map</text>' + boxes + '</svg>' +
+    '<figcaption>Chapter ke main ideas ek nazar mein — pehle concept, phir formula, phir practice.</figcaption></figure>';
+}
 function renderNotesHtml(n) {
-  const date = new Date(n.createdAt).toLocaleDateString(lang === "hi" ? "en-IN" : "en-IN",
+  const date = new Date(n.createdAt).toLocaleDateString("en-IN",
     { day: "numeric", month: "long", year: "numeric" });
-  let h = '<article class="notes-doc">';
-  h += "<h1>" + esc(n.title) + "</h1>";
-  h += '<p class="notes-meta">' + esc(n.subject) + " • " + esc(date) +
-    (n.video && n.video.url ? ' • ' + t("docSource") + ': <a href="' + esc(n.video.url) + '">' + esc(n.video.url) + "</a>" : "") +
-    (n.video && n.video.author ? " • " + esc(n.video.author) : "") + "</p>";
+  const hasAppendix = (n.include.formulas && n.formulas.length) ||
+    (n.include.examples && n.examples.length) || (n.include.summary && n.summary.length);
+  const hasPractice = n.include.questions && n.questions.length;
+  const total = 2 + n.sections.length + (hasAppendix ? 1 : 0) + (hasPractice ? 1 : 0);
+  let page = 1;
+  let h = '<article class="handbook">';
+
+  // Cover page
+  let cover = '<p class="cover-kicker">PadhNotes • Class Notes Handbook</p>' +
+    '<h1>' + esc(n.title) + '</h1><div class="cover-rule"></div>' +
+    (n.video && n.video.thumb ? '<img class="cover-thumb" src="' + esc(n.video.thumb) + '" alt="Lecture thumbnail" crossorigin="anonymous">' : "") +
+    '<p class="cover-meta"><strong>' + esc(n.subject) + '</strong> • ' + esc(date) +
+    (n.video && n.video.author ? '<br>Source: ' + esc(n.video.author) : "") +
+    (n.video && n.video.url ? '<br>' + esc(n.video.url) : "") + '</p>' +
+    '<p class="cover-credit">Apurba Laskar<span>PadhNotes • Unlimited notes PDF • Bina login</span></p>';
+  h += handbookPage(n, page++, total, cover, "cover-page");
+
+  // Table of contents
+  let toc = '<p class="chapter-no">Contents</p><h2>Table of Contents</h2><ol class="toc-list">';
   n.sections.forEach((sec, i) => {
-    h += "<h2>" + (i + 1) + ". " + esc(sec.heading) + "</h2><ul>";
-    for (const p of sec.points) h += "<li>" + esc(p) + "</li>";
-    h += "</ul>";
+    toc += '<li><b>' + String(i + 1).padStart(2, "0") + '</b><span>' + esc(sec.heading) + '</span><i></i><span>' + (i + 3) + '</span></li>';
   });
-  if (n.include.formulas && n.formulas.length) {
-    h += '<div class="formula-box"><h3>★ ' + t("docFormulas") + "</h3><ul>";
-    for (const f of n.formulas) h += "<li>" + esc(f) + "</li>";
-    h += "</ul></div>";
+  if (hasAppendix) toc += '<li><b>A</b><span>Formulas, Examples & Summary</span><i></i><span>' + (n.sections.length + 3) + '</span></li>';
+  if (hasPractice) toc += '<li><b>B</b><span>Practice Questions</span><i></i><span>' + total + '</span></li>';
+  toc += '</ol>' + conceptDiagram(n);
+  h += handbookPage(n, page++, total, toc, "toc-page");
+
+  // Chapter pages
+  n.sections.forEach((sec, i) => {
+    let body = '<p class="chapter-no">Chapter ' + (i + 1) + '</p><h2>' + esc(sec.heading) + '</h2>';
+    body += '<h3>' + t("docKeyPoints") + '</h3><ul>';
+    for (const point of sec.points) body += '<li>' + esc(point) + '</li>';
+    body += '</ul>';
+    const rows = sec.points.slice(0, 4).map((point, j) =>
+      '<tr><td>' + (j + 1) + '</td><td>' + esc(point) + '</td><td>☐</td></tr>').join("");
+    body += '<h3>Quick Revision Table</h3><table class="key-table"><thead><tr><th>#</th><th>Yaad karne wala point</th><th>Done</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    if (i === 0) body += conceptDiagram(n);
+    h += handbookPage(n, page++, total, body, "chapter-page");
+  });
+
+  // Appendix: formulas / examples / summary
+  if (hasAppendix) {
+    let body = '<p class="chapter-no">Appendix A</p><h2>Formulas, Examples & Summary</h2>';
+    if (n.include.formulas && n.formulas.length) {
+      body += '<div class="formula-box"><h3>★ ' + t("docFormulas") + '</h3><ul>';
+      for (const f of n.formulas) body += '<li>' + esc(f) + '</li>';
+      body += '</ul></div>';
+    }
+    if (n.include.examples && n.examples.length) {
+      body += '<div class="example-box"><h3>✎ ' + t("docExamples") + '</h3><ul>';
+      for (const e of n.examples) body += '<li>' + esc(e) + '</li>';
+      body += '</ul></div>';
+    }
+    if (n.include.summary && n.summary.length) {
+      body += '<div class="summary-box"><h3>' + t("docSummary") + '</h3><ul>';
+      for (const item of n.summary) body += '<li>' + esc(item) + '</li>';
+      body += '</ul></div>';
+    }
+    h += handbookPage(n, page++, total, body, "appendix-page");
   }
-  if (n.include.examples && n.examples.length) {
-    h += '<div class="example-box"><h3>✎ ' + t("docExamples") + "</h3><ul>";
-    for (const e of n.examples) h += "<li>" + esc(e) + "</li>";
-    h += "</ul></div>";
+
+  // Practice questions
+  if (hasPractice) {
+    let body = '<p class="chapter-no">Appendix B</p><h2>Practice Questions</h2>' +
+      '<p>Notes band karke khud try karo. Jo atke, us chapter ko dobara padho.</p><div class="q-box"><ol>';
+    for (const q of n.questions) body += '<li>' + esc(q) + '</li>';
+    body += '</ol></div><p class="credit">' + t("docMadeWith") + '</p>';
+    h += handbookPage(n, page++, total, body, "appendix-page");
   }
-  if (n.include.summary && n.summary.length) {
-    h += '<div class="summary-box"><h3>' + t("docSummary") + "</h3><ul>";
-    for (const s of n.summary) h += "<li>" + esc(s) + "</li>";
-    h += "</ul></div>";
-  }
-  if (n.include.questions && n.questions.length) {
-    h += '<div class="q-box"><h3>? ' + t("docQuestions") + "</h3><ol>";
-    for (const q of n.questions) h += "<li>" + esc(q) + "</li>";
-    h += "</ol></div>";
-  }
-  h += '<p class="credit">' + t("docMadeWith") + "</p></article>";
+  h += '</article>';
   return h;
 }
 function renderNotesMarkdown(n) {
@@ -503,26 +566,20 @@ function safeFileName(title) {
 async function downloadPdf() {
   if (!currentNotes) return;
   const fileName = safeFileName(currentNotes.title) + ".pdf";
-  if (window.html2canvas && window.jspdf && window.jspdf.jsPDF) {
-    setStatus(els.pdfStatus, lang === "hi" ? "PDF ban raha hai, thoda ruko..." : "Making your PDF, please wait...");
+  const pages = [...els.notesSheet.querySelectorAll(".handbook-page")];
+  if (window.html2canvas && window.jspdf && window.jspdf.jsPDF && pages.length) {
+    setStatus(els.pdfStatus, lang === "hi" ? "Handbook PDF ban raha hai, thoda ruko..." : "Making your handbook PDF, please wait...");
     try {
-      const canvas = await window.html2canvas(els.notesSheet, { scale: 2, useCORS: true, backgroundColor: "#ffffff" });
       const pdf = new window.jspdf.jsPDF("p", "mm", "a4");
-      const pageW = 210, pageH = 297, margin = 10;
-      const imgW = pageW - margin * 2;
-      const imgH = (canvas.height * imgW) / canvas.width;
-      const img = canvas.toDataURL("image/jpeg", 0.92);
-      let heightLeft = imgH, position = margin;
-      pdf.addImage(img, "JPEG", margin, position, imgW, imgH);
-      heightLeft -= pageH - margin * 2;
-      while (heightLeft > 0) {
-        position = margin - (imgH - heightLeft);
-        pdf.addPage();
-        pdf.addImage(img, "JPEG", margin, position, imgW, imgH);
-        heightLeft -= pageH - margin * 2;
+      for (let i = 0; i < pages.length; i++) {
+        const canvas = await window.html2canvas(pages[i],
+          { scale: 2, useCORS: true, backgroundColor: "#fffdf7" });
+        const img = canvas.toDataURL("image/jpeg", 0.92);
+        if (i > 0) pdf.addPage();
+        pdf.addImage(img, "JPEG", 0, 0, 210, 297);
       }
       pdf.save(fileName);
-      setStatus(els.pdfStatus, lang === "hi" ? "✓ PDF download ho gaya." : "✓ PDF downloaded.", "ok");
+      setStatus(els.pdfStatus, lang === "hi" ? "✓ Handbook PDF download ho gaya." : "✓ Handbook PDF downloaded.", "ok");
       return;
     } catch (e) { /* print fallback */ }
   }
@@ -637,6 +694,209 @@ els.sampleBtn.addEventListener("click", () => {
   updateStats();
   generateNotes();
 });
+
+
+/* ---------------- App shell: sidebar, composer, voice, image, settings ---------------- */
+const shellEls = {
+  sidebar: $("sidebar"), sidebarToggle: $("sidebarToggle"), newTaskBtn: $("newTaskBtn"),
+  sideLanguageBtn: $("sideLanguageBtn"), settingsBtn: $("settingsBtn"), topSettingsBtn: $("topSettingsBtn"),
+  guestBtn: $("guestBtn"), modelPill: $("modelPill"), modelMenu: $("modelMenu"), modelName: $("modelName"),
+  composerInput: $("composerInput"), sendBtn: $("sendBtn"), micBtn: $("micBtn"),
+  imageInput: $("imageInput"), attachmentBar: $("attachmentBar"),
+  composerLangBtn: $("composerLangBtn"), composerStatus: $("composerStatus"),
+  settingsModal: $("settingsModal"), settingsClose: $("settingsClose"),
+  fontSizeSetting: $("fontSizeSetting"), voiceSetting: $("voiceSetting"),
+  modelSetting: $("modelSetting"), clearDataBtn: $("clearDataBtn"),
+};
+let currentModel = localStorage.getItem("padhnotes-model") || "MARK2";
+function setComposerStatus(msg) { if (shellEls.composerStatus) shellEls.composerStatus.textContent = msg || ""; }
+function applyModel(model, save) {
+  currentModel = model === "MARK1" ? "MARK1" : "MARK2";
+  shellEls.modelName.textContent = "PadhNotes " + currentModel;
+  shellEls.modelSetting.value = currentModel;
+  els.detail.value = currentModel === "MARK1" ? "short" : "detailed";
+  if (save !== false) localStorage.setItem("padhnotes-model", currentModel);
+}
+shellEls.sidebarToggle.addEventListener("click", () => shellEls.sidebar.classList.toggle("expanded"));
+document.querySelectorAll("[data-scroll]").forEach((b) => b.addEventListener("click", () => {
+  const target = $(b.dataset.scroll);
+  if (target) target.scrollIntoView({ behavior: "smooth" });
+}));
+shellEls.sideLanguageBtn.addEventListener("click", () => {
+  shellEls.sidebar.classList.add("expanded");
+  lang = lang === "hi" ? "en" : "hi"; applyLang();
+});
+shellEls.composerLangBtn.addEventListener("click", () => { lang = lang === "hi" ? "en" : "hi"; applyLang(); });
+shellEls.newTaskBtn.addEventListener("click", () => {
+  els.ytUrl.value = ""; els.notesTitle.value = ""; els.transcript.value = "";
+  shellEls.composerInput.value = ""; videoMeta = null;
+  els.videoCard.classList.add("hidden"); updateStats(); setComposerStatus("");
+  window.scrollTo({ top: 0, behavior: "smooth" }); shellEls.composerInput.focus();
+});
+shellEls.guestBtn.addEventListener("click", () => {
+  setComposerStatus(lang === "hi" ? "Guest mode: unlimited, login nahi chahiye." : "Guest mode: unlimited, no login needed.");
+  shellEls.sidebar.classList.toggle("expanded");
+});
+shellEls.modelPill.addEventListener("click", () => {
+  const open = shellEls.modelMenu.classList.toggle("hidden") === false;
+  shellEls.modelPill.setAttribute("aria-expanded", String(open));
+});
+shellEls.modelMenu.querySelectorAll("[data-model]").forEach((b) => b.addEventListener("click", () => {
+  applyModel(b.dataset.model); shellEls.modelMenu.classList.add("hidden");
+  setComposerStatus(b.dataset.model === "MARK1" ? "MARK1: fast short notes" : "MARK2: detailed handbook");
+}));
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".model-wrap")) shellEls.modelMenu.classList.add("hidden");
+});
+document.querySelectorAll("[data-quick]").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll("[data-quick]").forEach((x) => x.classList.remove("active"));
+  b.classList.add("active");
+  if (b.dataset.quick === "sample") { els.sampleBtn.click(); return; }
+  if (b.dataset.quick === "image") { shellEls.imageInput.click(); return; }
+  shellEls.composerInput.focus();
+  setComposerStatus(lang === "hi" ? "YouTube link paste karke ↑ dabao." : "Paste a YouTube link and press ↑.");
+}));
+
+/* Composer send: link -> meta+captions, text -> transcript/title */
+async function composerSend() {
+  const value = shellEls.composerInput.value.trim();
+  if (!value && !els.transcript.value.trim()) {
+    setComposerStatus(lang === "hi" ? "Link ya topic likho, ya sample dekho." : "Paste a link or topic, or try the sample.");
+    shellEls.composerInput.focus(); return;
+  }
+  shellEls.sendBtn.disabled = true;
+  try {
+    const id = parseVideoId(value);
+    if (id) {
+      els.ytUrl.value = value;
+      setComposerStatus(lang === "hi" ? "Video mil gaya, captions dhoondh raha hoon…" : "Video found, looking for captions…");
+      await fetchMeta();
+      await fetchCaptions();
+      if (els.transcript.value.trim().length >= 120) {
+        generateNotes();
+        setComposerStatus(lang === "hi" ? "✓ Handbook taiyaar hai." : "✓ Handbook is ready.");
+      } else {
+        setComposerStatus(lang === "hi"
+          ? "Captions nahi mile — neeche transcript paste karo, phir notes banao."
+          : "No captions — paste the transcript below, then make notes.");
+        $("maker").scrollIntoView({ behavior: "smooth" }); els.transcript.focus();
+      }
+    } else if (value.length >= 120) {
+      els.transcript.value = value; updateStats(); generateNotes();
+      setComposerStatus(lang === "hi" ? "✓ Handbook taiyaar hai." : "✓ Handbook is ready.");
+    } else if (value) {
+      if (!els.notesTitle.value.trim()) els.notesTitle.value = value;
+      if (els.transcript.value.trim().length >= 120) {
+        generateNotes(); setComposerStatus(lang === "hi" ? "✓ Handbook taiyaar hai." : "✓ Handbook is ready.");
+      } else {
+        setComposerStatus(lang === "hi"
+          ? "Topic mil gaya. Ab transcript ya study image add karo."
+          : "Topic noted. Now add a transcript or study image.");
+        $("maker").scrollIntoView({ behavior: "smooth" }); els.transcript.focus();
+      }
+    } else {
+      generateNotes();
+    }
+  } finally { shellEls.sendBtn.disabled = false; }
+}
+shellEls.sendBtn.addEventListener("click", composerSend);
+shellEls.composerInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); composerSend(); }
+});
+
+/* Study image: OCR via Tesseract CDN, fallback paste text */
+function loadScriptOnce(src) {
+  return new Promise((resolve, reject) => {
+    if ([...document.scripts].some((x) => x.src === src)) return resolve();
+    const script = document.createElement("script");
+    script.src = src; script.onload = resolve; script.onerror = reject;
+    document.head.appendChild(script);
+  });
+}
+shellEls.imageInput.addEventListener("change", async () => {
+  const file = shellEls.imageInput.files[0];
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  shellEls.attachmentBar.classList.remove("hidden");
+  shellEls.attachmentBar.innerHTML = '<img alt="Study image"><span></span>';
+  shellEls.attachmentBar.querySelector("img").src = url;
+  shellEls.attachmentBar.querySelector("span").textContent = file.name;
+  setComposerStatus(lang === "hi" ? "Image padh raha hoon (OCR)…" : "Reading image (OCR)…");
+  try {
+    await loadScriptOnce("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js");
+    const result = await window.Tesseract.recognize(file, lang === "hi" ? "hin+eng" : "eng");
+    const text = cleanTranscript(result && result.data ? result.data.text : "");
+    if (text.length < 30) throw new Error("ocr-empty");
+    els.transcript.value = (els.transcript.value.trim() ? els.transcript.value.trim() + "\n" : "") + text;
+    if (!els.notesTitle.value.trim()) els.notesTitle.value = file.name.replace(/\.[^.]+$/, "");
+    updateStats();
+    setComposerStatus(lang === "hi" ? "✓ Image ka text mil gaya. ↑ dabao, handbook banega." : "✓ Image text extracted. Press ↑ to make the handbook.");
+    shellEls.composerInput.focus();
+  } catch (e) {
+    setComposerStatus(lang === "hi"
+      ? "Image se text nahi nikla. Photo saaf lo, ya text khud paste kar do neeche."
+      : "Could not read text from the image. Retake it clearly, or paste the text below.");
+    $("maker").scrollIntoView({ behavior: "smooth" }); els.transcript.focus();
+  }
+});
+
+/* Mic: Web Speech API */
+let recognition = null;
+shellEls.micBtn.addEventListener("click", () => {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    setComposerStatus(lang === "hi"
+      ? "Is browser mein voice input nahi hai. Chrome mein kholo, ya type kar do."
+      : "Voice input is not available in this browser. Try Chrome, or type instead.");
+    return;
+  }
+  if (recognition) { recognition.stop(); return; }
+  recognition = new SpeechRecognition();
+  recognition.lang = shellEls.voiceSetting.value || (lang === "hi" ? "hi-IN" : "en-IN");
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  shellEls.micBtn.classList.add("listening");
+  setComposerStatus(lang === "hi" ? "Sun raha hoon… bolo." : "Listening… speak now.");
+  recognition.onresult = (event) => {
+    let text = "";
+    for (const result of event.results) text += result[0].transcript;
+    shellEls.composerInput.value = text;
+  };
+  recognition.onerror = () => setComposerStatus(lang === "hi" ? "Awaaz nahi mili, phir try karo." : "Could not hear that, try again.");
+  recognition.onend = () => { shellEls.micBtn.classList.remove("listening"); recognition = null; };
+  recognition.start();
+});
+
+/* Settings modal */
+function openSettings() { shellEls.settingsModal.classList.remove("hidden"); }
+function closeSettings() { shellEls.settingsModal.classList.add("hidden"); }
+shellEls.settingsBtn.addEventListener("click", openSettings);
+shellEls.topSettingsBtn.addEventListener("click", openSettings);
+shellEls.settingsClose.addEventListener("click", closeSettings);
+shellEls.settingsModal.addEventListener("click", (e) => { if (e.target === shellEls.settingsModal) closeSettings(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSettings(); });
+function applySettings() {
+  const fontSize = localStorage.getItem("padhnotes-font-size") || "16";
+  const voice = localStorage.getItem("padhnotes-voice") || "hi-IN";
+  shellEls.fontSizeSetting.value = fontSize;
+  shellEls.voiceSetting.value = voice;
+  document.documentElement.style.setProperty("--font-size", fontSize + "px");
+  applyModel(currentModel, false);
+}
+shellEls.fontSizeSetting.addEventListener("change", () => {
+  localStorage.setItem("padhnotes-font-size", shellEls.fontSizeSetting.value); applySettings();
+});
+shellEls.voiceSetting.addEventListener("change", () =>
+  localStorage.setItem("padhnotes-voice", shellEls.voiceSetting.value));
+shellEls.modelSetting.addEventListener("change", () => applyModel(shellEls.modelSetting.value));
+shellEls.clearDataBtn.addEventListener("click", () => {
+  if (!confirm(lang === "hi" ? "Saara saved data saaf kar dun?" : "Clear all saved data?")) return;
+  ["padhnotes-history-v1", "padhnotes-lang", "padhnotes-model", "padhnotes-font-size", "padhnotes-voice"]
+    .forEach((k) => localStorage.removeItem(k));
+  renderHistory(); closeSettings();
+  setComposerStatus(lang === "hi" ? "✓ Data saaf ho gaya." : "✓ Data cleared.");
+});
+applySettings();
 
 /* ---------------- Init ---------------- */
 applyLang();
